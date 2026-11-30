@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { getCurrentProfile } from "@/lib/auth/session";
 import { createAndValidateImportBatch, getAemsState } from "@/lib/db/store";
-import { parseExcelBuffer } from "@/lib/imports/excel";
+import { detectAssetSapColumnMap, parseExcelBuffer } from "@/lib/imports/excel";
 import { CommitMode, DuplicateDecision, ImportType } from "@/lib/types/domain";
 import { AemsError, formatErrorResponse } from "@/lib/utils/errors";
 import { hasPermission } from "@/lib/permissions/rbac";
@@ -107,6 +107,13 @@ async function handlePOST(req: NextRequest) {
       commitMode = body.commit_mode;
       defaultAction = body.default_action || body.default_duplicate_action;
       headers = rawRows.length > 0 ? Object.keys(rawRows[0]) : [];
+    }
+
+    // Auto-detect SAP FI-AA export headers for asset imports. Explicit user
+    // mappings always take precedence; equipment and mapping imports are untouched.
+    if (importType === "ASSET_MASTER" && !columnMap) {
+      const detectedMap = detectAssetSapColumnMap(headers);
+      if (Object.keys(detectedMap).length > 0) columnMap = detectedMap;
     }
 
     const batch = createAndValidateImportBatch(profile, {
