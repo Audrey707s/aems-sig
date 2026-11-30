@@ -36,6 +36,7 @@ interface EnrichedAsset {
   acquisition_date: string | null;
   acquisition_value: number | null;
   currency: string;
+  attributes: Record<string, unknown>;
   status: string;
   direct_equipment_count: number;
   total_equipment_count: number;
