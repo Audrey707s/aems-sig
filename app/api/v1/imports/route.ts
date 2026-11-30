@@ -111,7 +111,7 @@ async function handlePOST(req: NextRequest) {
 
     // Auto-detect SAP FI-AA export headers for asset imports. Explicit user
     // mappings always take precedence; equipment and mapping imports are untouched.
-    if (importType === "ASSET_MASTER" && !columnMap) {
+    if (importType === "ASSET_MASTER" && (!columnMap || Object.keys(columnMap).length === 0)) {
       const detectedMap = detectAssetSapColumnMap(headers);
       if (Object.keys(detectedMap).length > 0) columnMap = detectedMap;
     }
