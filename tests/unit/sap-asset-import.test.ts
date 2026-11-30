@@ -76,8 +76,6 @@ describe("SAP FI-AA asset import header detection", () => {
     expect(map.category_code).toBe("category_code");
     expect(map.description).toBe("description");
   });
-});
-
 
   it("stages capitalization, Life, cost-center, and hierarchical location values without committing assets", () => {
     const state = getAemsState();
@@ -147,3 +145,4 @@ describe("SAP FI-AA asset import header detection", () => {
     });
     expect(state.assets).toHaveLength(originalAssetCount);
   });
+});
