@@ -173,6 +173,10 @@ export default function AssetDetailPage() {
             <span className="font-mono text-[#1A3263]">{asset.cost_center || "-"}</span>
             <span className="text-[#547792]">Tanggal Perolehan:</span>
             <span className="text-[#1A3263]">{asset.acquisition_date || "-"}</span>
+            <span className="text-[#547792]">Tanggal Kapitalisasi:</span>
+            <span className="text-[#1A3263]">{String(asset.attributes?.capitalized_on || "-")}</span>
+            <span className="text-[#547792]">Lifetime (Masa Umur):</span>
+            <span className="text-[#1A3263]">{asset.attributes?.useful_life !== undefined && asset.attributes?.useful_life !== null ? String(asset.attributes.useful_life) : "-"}</span>
             <span className="text-[#547792]">Nilai Perolehan:</span>
             <span className="font-mono font-bold text-[#1A3263]">
               {asset.acquisition_value !== null
