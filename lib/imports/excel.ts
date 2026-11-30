@@ -106,7 +106,7 @@ export async function parseExcelBuffer(
  */
 export function detectAssetSapColumnMap(headers: string[]): Record<string, string> {
   const normalizeHeader = (value: string) =>
-    value.toLowerCase().normalize("NFKD").replace(/[\\u0300-\\u036f]/g, "").replace(/[^a-z0-9]/g, "");
+    value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
   const byName = new Map(headers.map((header) => [normalizeHeader(header), header]));
   const aliases: Record<string, string[]> = {
     company_code: ["companycode", "company_code"],
