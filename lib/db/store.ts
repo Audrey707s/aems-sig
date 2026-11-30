@@ -2450,8 +2450,9 @@ export function createAndValidateImportBatch(
         let loc = locCode
           ? state.locations.find(
               (item) =>
-                normalizeKey(item.code) === locCode ||
-                normalizeKey(item.name) === locCode,
+                item.is_active &&
+                (normalizeKey(item.code) === locCode ||
+                  normalizeKey(item.name) === locCode),
             )
           : undefined;
 
@@ -2467,16 +2468,18 @@ export function createAndValidateImportBatch(
             while (current && !visited.has(current.id)) {
               visited.add(current.id);
               names.unshift(current.name);
-              current = current.parent_id
-                ? state.locations.find((item) => item.id === current!.parent_id)
+              const parentId = current.parent_id;
+              current = parentId
+                ? state.locations.find((item) => item.id === parentId && item.is_active)
                 : undefined;
             }
             return normalizeKey(names.join(" - "));
           };
           loc = state.locations.find(
             (item) =>
-              normalizeKey(item.name) === locationLabel ||
-              getLocationPath(item.id) === locationLabel,
+              item.is_active &&
+              (normalizeKey(item.name) === locationLabel ||
+                getLocationPath(item.id) === locationLabel),
           );
         }
 
