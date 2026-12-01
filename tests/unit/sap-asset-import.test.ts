@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { detectAssetSapColumnMap } from "@/lib/imports/excel";
-import { createAndValidateImportBatch, getAemsState, resetAemsState } from "@/lib/db/store";
+import { createAndValidateImportBatch, createAsset, getAemsState, resetAemsState } from "@/lib/db/store";
+import { saveReference } from "@/lib/db/references";
 
 beforeEach(() => resetAemsState());
 
@@ -38,6 +39,7 @@ describe("SAP FI-AA asset import header detection", () => {
       location_label: "Location Description",
       category_label: "Katogori",
       cost_center_description: "Cost Center Desc",
+      description: "Cost Center Desc",
     });
   });
 
@@ -51,6 +53,7 @@ describe("SAP FI-AA asset import header detection", () => {
 
     expect(map.category_label).toBe("Katogori");
     expect(map.cost_center_description).toBe("Cost Center Desc");
+    expect(map.description).toBe("Cost Center Desc");
     expect(map.category_code).toBeUndefined();
     expect(map.description).toBeUndefined();
   });
@@ -134,6 +137,7 @@ describe("SAP FI-AA asset import header detection", () => {
       sap_sub_no: "0000",
       name: "Test Blower Unit",
       cost_center: "CC-TEST-001",
+      description: "Test Cost Center Description",
       acquisition_value: 1000000,
       location_id: childId,
       attributes: {
@@ -145,4 +149,54 @@ describe("SAP FI-AA asset import header detection", () => {
     });
     expect(state.assets).toHaveLength(originalAssetCount);
   });
+  it("recognizes SAP export labels and aliases for all visible AEMS asset fields", () => {
+    const map = detectAssetSapColumnMap([
+      "Company Code", "Asset", "Subnumber", "Capitalized on", "Life",
+      "Asset Description", "Cost Center", "Harga Perolehan", "Currency",
+      "Location Description", "Katogori", "Cost Center Desc", "TechIdn",
+    ]);
+    expect(map).toMatchObject({
+      company_code: "Company Code",
+      sap_asset_no: "Asset",
+      sap_sub_no: "Subnumber",
+      capitalized_on: "Capitalized on",
+      useful_life: "Life",
+      name: "Asset Description",
+      cost_center: "Cost Center",
+      acquisition_value: "Harga Perolehan",
+      currency: "Currency",
+      location_label: "Location Description",
+      category_label: "Katogori",
+      description: "Cost Center Desc",
+      serial_no: "TechIdn",
+    });
+  });
+
+  it("automatically maps previously imported category labels when the matching master category is created", () => {
+    const state = getAemsState();
+    const accounting = state.profiles.find((profile) => profile.role === "ACCOUNTING" && profile.is_active)!;
+    const admin = state.profiles.find((profile) => profile.role === "ADMIN" && profile.is_active)!;
+    const asset = createAsset(accounting, {
+      company_code: "2000",
+      sap_asset_no: "TEST-PENDING-CATEGORY",
+      sap_sub_no: "0000",
+      name: "Test Asset Pending Category",
+      attributes: { sap_category_label: "Coal Mill" },
+      source_type: "EXCEL",
+    });
+    expect(asset.asset_category_id).toBeNull();
+
+    const category = saveReference(admin, "asset_categories", {
+      code: "CAT-COAL-MILL",
+      name: "Coal Mill",
+      parent_id: null,
+      is_active: true,
+    });
+
+    expect(state.assets.find((item) => item.id === asset.id)?.asset_category_id).toBe(category.id);
+    expect(state.audit_logs.some((entry) =>
+      entry.entity_id === asset.id && entry.action === "AUTO_MAP_IMPORTED_CATEGORY"
+    )).toBe(true);
+  });
+
 });
