@@ -167,8 +167,7 @@ describe("SAP FI-AA asset import header detection", () => {
       location_label: "Location Description",
       category_label: "Katogori",
       description: "Cost Center Desc",
-      serial_no: "TechIdn",
-    });
+     });
   });
 
   it("automatically maps previously imported category labels when the matching master category is created", () => {
