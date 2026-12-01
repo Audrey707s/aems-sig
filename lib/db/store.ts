@@ -2363,10 +2363,17 @@ export function createAndValidateImportBatch(
         const lifeValue = Number(mapped.useful_life);
         importedAttributes.useful_life = Number.isFinite(lifeValue) ? lifeValue : mapped.useful_life;
       }
-      // Preserve these two unresolved SAP source values as metadata only.
-      // They are deliberately not bound to category/description master fields yet.
+      // Keep source labels and additional SAP fields for traceability while
+      // resolving known category labels to the AEMS category master when possible.
       addImportedAttribute("category_label", "sap_category_label");
       addImportedAttribute("cost_center_description", "sap_cost_center_description");
+      const sourceColumns = Object.fromEntries(
+        Object.entries(raw).filter(([header, value]) =>
+          value !== undefined && value !== null && String(value).trim() !== "" &&
+          !Object.values(input.column_map || {}).includes(header)
+        ),
+      );
+      if (Object.keys(sourceColumns).length > 0) importedAttributes.sap_source_columns = sourceColumns;
       if (Object.keys(importedAttributes).length > 0) mapped.attributes = importedAttributes;
     }
 
@@ -2424,6 +2431,18 @@ export function createAndValidateImportBatch(
         } else {
           seenKeysInFile.set(keyNorm, rowNumber);
         }
+      }
+
+      // Resolve the SAP category label against active AEMS categories. An
+      // unknown label is retained as metadata and remains eligible for later
+      // automatic mapping when an Admin creates the matching master category.
+      if (mapped.category_label) {
+        const categoryLabel = normalizeKey(String(mapped.category_label));
+        const category = state.asset_categories.find(
+          (item) => item.is_active &&
+            (normalizeKey(item.name) === categoryLabel || normalizeKey(item.code) === categoryLabel),
+        );
+        if (category) mapped.asset_category_id = category.id;
       }
 
       // Validate optional category_code & location_code
@@ -2514,7 +2533,10 @@ export function createAndValidateImportBatch(
             { key: "asset_category_id", label: "Kategori" },
             { key: "location_id", label: "Lokasi" },
             { key: "cost_center", label: "Cost Center" },
+            { key: "acquisition_date", label: "Tanggal Perolehan" },
             { key: "acquisition_value", label: "Nilai Perolehan" },
+            { key: "currency", label: "Mata Uang" },
+            { key: "serial_no", label: "Nomor Teknis" },
             { key: "status", label: "Status" },
           ];
 
@@ -3133,6 +3155,8 @@ export function commitImportBatch(
             acquisition_date: m.acquisition_date
               ? String(m.acquisition_date)
               : null,
+            currency: m.currency ? String(m.currency).trim().toUpperCase() : "IDR",
+            serial_no: m.serial_no ? String(m.serial_no).trim() : null,
             attributes: (m.attributes as Record<string, unknown>) || {},
             acquisition_value:
               m.acquisition_value !== undefined && m.acquisition_value !== ""
@@ -3175,6 +3199,12 @@ export function commitImportBatch(
           if (m.location_id) patch.location_id = String(m.location_id);
           if (m.cost_center && String(m.cost_center).trim() !== "")
             patch.cost_center = String(m.cost_center).trim();
+          if (m.acquisition_date && String(m.acquisition_date).trim() !== "")
+            patch.acquisition_date = String(m.acquisition_date);
+          if (m.currency && String(m.currency).trim() !== "")
+            patch.currency = String(m.currency).trim().toUpperCase();
+          if (m.serial_no && String(m.serial_no).trim() !== "")
+            patch.serial_no = String(m.serial_no).trim();
           if (m.attributes && typeof m.attributes === "object") {
             const importedAttributes = m.attributes as Record<string, unknown>;
             const nonBlankAttributes = Object.fromEntries(
