@@ -100,11 +100,6 @@ export async function parseExcelBuffer(
 }
 
 /**
- * Detects the SAP FI-AA fixed-asset export columns used by the asset import.
- * Unconfirmed source columns are retained as candidates, not forced into
- * AEMS category/description master references.
- */
-/**
  * Detects SAP FI-AA and common ERP export headers by normalized aliases.
  * Source labels are intentionally decoupled from AEMS field names.
  */
