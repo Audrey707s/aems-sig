@@ -55,7 +55,6 @@ describe("SAP FI-AA asset import header detection", () => {
     expect(map.cost_center_description).toBe("Cost Center Desc");
     expect(map.description).toBe("Cost Center Desc");
     expect(map.category_code).toBeUndefined();
-    expect(map.description).toBeUndefined();
   });
 
   it("continues to recognize the canonical AEMS asset template headers", () => {
