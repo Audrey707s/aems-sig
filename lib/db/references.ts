@@ -111,6 +111,8 @@ export function saveReference(
   if (kind === "asset_categories" && value.is_active) {
     const categoryKeys = new Set([normalizeKey(value.name), normalizeKey(value.code)]);
     const now = new Date().toISOString();
+    let nextAuditId = Math.max(0, ...state.audit_logs.map((entry) => entry.id)) + 1;
+    const autoMapAuditLogs = [];
     for (const asset of state.assets) {
       const pendingLabel = asset.attributes?.sap_category_label;
       if (asset.deleted_at || asset.asset_category_id || pendingLabel === undefined || pendingLabel === null) continue;
@@ -120,8 +122,8 @@ export function saveReference(
       asset.row_version += 1;
       asset.updated_at = now;
       asset.updated_by = actor.id;
-      state.audit_logs.unshift({
-        id: Math.max(0, ...state.audit_logs.map((entry) => entry.id)) + 1,
+      autoMapAuditLogs.push({
+        id: nextAuditId++,
         occurred_at: now,
         actor_id: actor.id,
         actor_name: actor.full_name,
@@ -138,6 +140,9 @@ export function saveReference(
         user_agent: "AEMS-Server",
         import_batch_id: asset.source_batch_id,
       });
+    }
+    if (autoMapAuditLogs.length > 0) {
+      state.audit_logs = [...autoMapAuditLogs.reverse(), ...state.audit_logs];
     }
   }
 
