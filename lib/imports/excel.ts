@@ -125,7 +125,7 @@ export function detectAssetSapColumnMap(headers: string[]): Record<string, strin
     category_code: ["categorycode", "assetclasscode", "category_code"],
     asset_category_id: ["assetcategoryid", "asset_category_id"],
     acquisition_date: ["acquisitiondate", "purchasedate", "tanggalperolehan", "acquisition_date"],
-    serial_no: ["serialno", "serialnumber", "technicalid", "techidn", "serial_no"],
+    serial_no: ["serialno", "serialnumber", "serial_no"],
     status: ["status", "assetstatus"],
   };
 
