@@ -2348,6 +2348,28 @@ export function createAndValidateImportBatch(
       Object.assign(mapped, raw);
     }
 
+    if (input.import_type === "ASSET_MASTER") {
+      const importedAttributes: Record<string, unknown> = {
+        ...((mapped.attributes as Record<string, unknown> | undefined) || {}),
+      };
+      const addImportedAttribute = (source: string, target: string) => {
+        const value = mapped[source];
+        if (value !== undefined && value !== null && String(value).trim() !== "") {
+          importedAttributes[target] = value;
+        }
+      };
+      addImportedAttribute("capitalized_on", "capitalized_on");
+      if (mapped.useful_life !== undefined && mapped.useful_life !== null && String(mapped.useful_life).trim() !== "") {
+        const lifeValue = Number(mapped.useful_life);
+        importedAttributes.useful_life = Number.isFinite(lifeValue) ? lifeValue : mapped.useful_life;
+      }
+      // Preserve these two unresolved SAP source values as metadata only.
+      // They are deliberately not bound to category/description master fields yet.
+      addImportedAttribute("category_label", "sap_category_label");
+      addImportedAttribute("cost_center_description", "sap_cost_center_description");
+      if (Object.keys(importedAttributes).length > 0) mapped.attributes = importedAttributes;
+    }
+
     const errors: Array<{ code: string; field?: string; message: string }> = [];
     let keyNorm = "";
     let displayKey = "";
@@ -2423,18 +2445,50 @@ export function createAndValidateImportBatch(
         }
       }
 
-      if (mapped.location_code) {
-        const locCode = normalizeKey(String(mapped.location_code));
-        const loc = state.locations.find(
-          (l) =>
-            normalizeKey(l.code) === locCode ||
-            normalizeKey(l.name) === locCode,
-        );
+      if (mapped.location_code || mapped.location_label) {
+        const locCode = normalizeKey(String(mapped.location_code ?? ""));
+        let loc = locCode
+          ? state.locations.find(
+              (item) =>
+                item.is_active &&
+                (normalizeKey(item.code) === locCode ||
+                  normalizeKey(item.name) === locCode),
+            )
+          : undefined;
+
+        // SAP exports may provide a location code and a human-readable
+        // hierarchical path (for example "Tuban - Tuban 2"). Resolve by code
+        // first, then by exact name or the complete AEMS parent path.
+        if (!loc && mapped.location_label) {
+          const locationLabel = normalizeKey(String(mapped.location_label));
+          const getLocationPath = (locationId: string) => {
+            const names: string[] = [];
+            const visited = new Set<string>();
+            let current = state.locations.find((item) => item.id === locationId);
+            while (current && !visited.has(current.id)) {
+              visited.add(current.id);
+              names.unshift(current.name);
+              const parentId = current.parent_id;
+              current = parentId
+                ? state.locations.find((item) => item.id === parentId && item.is_active)
+                : undefined;
+            }
+            return normalizeKey(names.join(" - "));
+          };
+          loc = state.locations.find(
+            (item) =>
+              item.is_active &&
+              (normalizeKey(item.name) === locationLabel ||
+                getLocationPath(item.id) === locationLabel),
+          );
+        }
+
         if (!loc) {
+          const sourceLocation = mapped.location_label || mapped.location_code;
           errors.push({
             code: "INVALID_REF",
             field: "location_code",
-            message: `Lokasi '${mapped.location_code}' tidak ditemukan`,
+            message: `Lokasi '${sourceLocation}' tidak cocok dengan kode atau hierarki lokasi AEMS`,
           });
         } else {
           mapped.location_id = loc.id;
@@ -2463,6 +2517,21 @@ export function createAndValidateImportBatch(
             { key: "acquisition_value", label: "Nilai Perolehan" },
             { key: "status", label: "Status" },
           ];
+
+          // Imported SAP attributes participate in duplicate comparison so
+          // REPLACE can update them without erasing unrelated asset metadata.
+          const importedAttributes = mapped.attributes as Record<string, unknown> | undefined;
+          if (importedAttributes) {
+            for (const [attribute, value] of Object.entries(importedAttributes)) {
+              const isBlank =
+                value === undefined || value === null || String(value).trim() === "";
+              if (isBlank && !state.app_settings.imports.blank_overwrites) continue;
+              const oldValue = existingAsset.attributes?.[attribute] ?? "";
+              if (JSON.stringify(value) !== JSON.stringify(oldValue)) {
+                diff[`attributes.${attribute}`] = { old: oldValue, new: value };
+              }
+            }
+          }
 
           for (const cf of compareFields) {
             const rawVal = mapped[cf.key];
@@ -3064,6 +3133,7 @@ export function commitImportBatch(
             acquisition_date: m.acquisition_date
               ? String(m.acquisition_date)
               : null,
+            attributes: (m.attributes as Record<string, unknown>) || {},
             acquisition_value:
               m.acquisition_value !== undefined && m.acquisition_value !== ""
                 ? Number(m.acquisition_value)
@@ -3105,6 +3175,15 @@ export function commitImportBatch(
           if (m.location_id) patch.location_id = String(m.location_id);
           if (m.cost_center && String(m.cost_center).trim() !== "")
             patch.cost_center = String(m.cost_center).trim();
+          if (m.attributes && typeof m.attributes === "object") {
+            const importedAttributes = m.attributes as Record<string, unknown>;
+            const nonBlankAttributes = Object.fromEntries(
+              Object.entries(importedAttributes).filter(
+                ([, value]) => value !== undefined && value !== null && String(value).trim() !== "",
+              ),
+            );
+            patch.attributes = { ...existing.attributes, ...nonBlankAttributes };
+          }
           if (
             m.acquisition_value !== undefined &&
             String(m.acquisition_value).trim() !== ""

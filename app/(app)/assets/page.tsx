@@ -36,6 +36,7 @@ interface EnrichedAsset {
   acquisition_date: string | null;
   acquisition_value: number | null;
   currency: string;
+  attributes: Record<string, unknown>;
   status: string;
   direct_equipment_count: number;
   total_equipment_count: number;
@@ -225,6 +226,8 @@ function AssetsContent() {
               <tr>
                 <ColumnHeader {...column("No. Aset SAP", "sap_asset_no")} />
                 <ColumnHeader {...column("Sub-aset SAP", "sap_sub_no")} />
+                <th className="py-3 px-4 font-bold">Tanggal Kapitalisasi</th>
+                <th className="py-3 px-4 font-bold">Lifetime</th>
                 <ColumnHeader {...column("Nama Aset", "name")} />
                 <ColumnHeader {...column("Kategori", "category_name", "category_id", [...references.categories.map(r => ({value:r.id,label:r.name})),{value:NONE_VALUE,label:"Tanpa kategori"}])} />
                 <ColumnHeader {...column("Lokasi", "location_name", "location_id", [...references.locations.map(r => ({value:r.id,label:r.name})),{value:NONE_VALUE,label:"Tanpa lokasi"}])} />
@@ -237,13 +240,13 @@ function AssetsContent() {
             <tbody className="divide-y divide-[#E8E2DB]/70">
               {loading ? (
                 <tr>
-                  <td colSpan={9} className="py-8 text-center text-[#547792]">
+                  <td colSpan={11} className="py-8 text-center text-[#547792]">
                     Memuat data aset...
                   </td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-8 text-center text-[#547792]">
+                  <td colSpan={11} className="py-8 text-center text-[#547792]">
                     Tidak ada aset yang sesuai kriteria pencarian.
                   </td>
                 </tr>
@@ -258,6 +261,12 @@ function AssetsContent() {
                     </td>
                     <td className="py-3 px-4 font-mono text-[#547792]">
                       {asset.sap_sub_no}
+                    </td>
+                    <td className="py-3 px-4 text-[#547792]">
+                      {String(asset.attributes?.capitalized_on || "-")}
+                    </td>
+                    <td className="py-3 px-4 text-[#547792]">
+                      {asset.attributes?.useful_life !== undefined && asset.attributes?.useful_life !== null ? String(asset.attributes.useful_life) : "-"}
                     </td>
                     <td className="py-3 px-4">
                       <div className="font-bold text-[#1A3263]">
