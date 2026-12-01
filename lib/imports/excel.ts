@@ -126,7 +126,7 @@ export function detectAssetSapColumnMap(headers: string[]): Record<string, strin
     location_label: ["locationdescription", "locationdesc", "locationhierarchy", "lokasi", "location_description"],
     category_label: ["katogori", "kategori", "category", "assetcategory", "assetgroup", "categoryname", "kategoriasset"],
     cost_center_description: ["costcenterdesc", "costcenterdescription", "costcentrename", "deskripsicostcenter"],
-    description: ["description", "deskripsi"],
+    description: ["description", "deskripsi", "costcenterdesc", "costcenterdescription", "costcentrename"],
     category_code: ["categorycode", "assetclasscode", "category_code"],
     asset_category_id: ["assetcategoryid", "asset_category_id"],
     acquisition_date: ["acquisitiondate", "purchasedate", "tanggalperolehan", "acquisition_date"],
