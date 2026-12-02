@@ -2486,7 +2486,7 @@ export function createAndValidateImportBatch(
             value
               .normalize("NFKC")
               .replace(/[–—−]/g, "-")
-              .split(/\\s*[-/]\\s*/)
+              .split(/\s*[-/]\s*/)
               .map((part) => normalizeKey(part))
               .filter(Boolean)
               .join("-");
