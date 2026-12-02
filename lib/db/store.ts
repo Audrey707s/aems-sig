@@ -3152,9 +3152,9 @@ export function commitImportBatch(
     audit_logs: state.audit_logs,
   });
 
-  let insertedCount = 0;
-  let replacedCount = 0;
-  let skippedCount = 0;
+  let insertedCount = batch.inserted_count || 0;
+  let replacedCount = batch.replaced_count || 0;
+  let skippedCount = batch.skipped_count || 0;
   let failedCount = 0;
 
   try {
