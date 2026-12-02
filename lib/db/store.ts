@@ -2367,12 +2367,18 @@ export function createAndValidateImportBatch(
       // resolving known category labels to the AEMS category master when possible.
       addImportedAttribute("category_label", "sap_category_label");
       addImportedAttribute("cost_center_description", "sap_cost_center_description");
-      const sourceColumns = Object.fromEntries(
-        Object.entries(raw).filter(([header, value]) =>
-          value !== undefined && value !== null && String(value).trim() !== "" &&
-          !Object.values(input.column_map || {}).includes(header)
-        ),
-      );
+      // Direct-key rows (used by API clients/tests) are already normalized
+      // and must not be re-imported as arbitrary source columns. Preserve only
+      // unmapped columns from actual Excel header mappings for traceability.
+      const mappedSourceHeaders = new Set(Object.values(input.column_map || {}));
+      const sourceColumns = input.column_map
+        ? Object.fromEntries(
+            Object.entries(raw).filter(([header, value]) =>
+              value !== undefined && value !== null && String(value).trim() !== "" &&
+              !mappedSourceHeaders.has(header)
+            ),
+          )
+        : {};
       if (Object.keys(sourceColumns).length > 0) importedAttributes.sap_source_columns = sourceColumns;
       if (Object.keys(importedAttributes).length > 0) mapped.attributes = importedAttributes;
     }
