@@ -125,7 +125,7 @@ export function supabasePersistenceDriver(): PersistenceDriver {
   if (!url || !key) throw new AemsError("INTERNAL_ERROR", "Koneksi database belum dikonfigurasi.", 503);
   // The server-only credential is never sent to a browser or returned by an API.
   // Bound each PostgREST request so a stalled RPC cannot hold a Vercel function open.
-  const requestTimeoutMs = 45_000;
+  const requestTimeoutMs = 120_000;
   const client: SupabaseClient = createClient(url, key, {
     auth: {persistSession: false, autoRefreshToken: false},
     global: {
@@ -141,9 +141,9 @@ export function supabasePersistenceDriver(): PersistenceDriver {
     if (error && typeof error === "object") {
       const value = error as Record<string, unknown>;
       return {
-        name: typeof value.name === "string" ? value.name : undefined,
+        name: typeof value.name === "string" ? value.name : (value.cause && typeof value.cause === "object" && "name" in value.cause && typeof value.cause.name === "string" ? value.cause.name : undefined),
         code: typeof value.code === "string" ? value.code : undefined,
-        message: typeof value.message === "string" ? value.message : String(error),
+        message: typeof value.message === "string" ? value.message : (value.cause && typeof value.cause === "object" && "message" in value.cause && typeof value.cause.message === "string" ? value.cause.message : String(error)),
         details: typeof value.details === "string" ? value.details : undefined,
         hint: typeof value.hint === "string" ? value.hint : undefined,
         status: typeof value.status === "number" ? value.status : undefined,
