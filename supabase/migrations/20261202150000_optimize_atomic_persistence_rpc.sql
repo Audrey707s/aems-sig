@@ -11,7 +11,7 @@ declare
   v_row jsonb;
   v_columns text;
   v_assignments text;
-  v_inserted integer;
+  v_exists boolean;
   v_current bigint;
 begin
   perform pg_advisory_xact_lock(hashtextextended('aems.persist.v1', 0));
@@ -65,8 +65,8 @@ begin
       execute format(
         'select exists(select 1 from public.%I target join jsonb_populate_recordset(null::public.%I, $1) incoming on target.%I = incoming.%I)',
         v_table, v_table, v_key, v_key
-      ) into v_inserted using p_changes->v_table->'upsert';
-      if v_inserted > 0 then raise exception 'Immutable ledger'; end if;
+      ) into v_exists using p_changes->v_table->'upsert';
+      if v_exists then raise exception 'Immutable ledger'; end if;
     else
       select string_agg(format('target.%I = incoming.%I', a.attname, a.attname), ', ' order by a.attnum)
         into v_assignments
