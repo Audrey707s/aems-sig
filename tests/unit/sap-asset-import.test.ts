@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { detectAssetSapColumnMap } from "@/lib/imports/excel";
-import { createAndValidateImportBatch, createAsset, getAemsState, resetAemsState } from "@/lib/db/store";
+import { commitImportBatch, createAndValidateImportBatch, createAsset, getAemsState, revalidateImportBatch, resetAemsState } from "@/lib/db/store";
 import { saveReference } from "@/lib/db/references";
 
 beforeEach(() => resetAemsState());
@@ -197,4 +197,71 @@ describe("SAP FI-AA asset import header detection", () => {
     )).toBe(true);
   });
 
+});
+
+
+describe("SAP asset import revalidation", () => {
+  it("revalidates newly-created hierarchical locations without duplicating already inserted assets", () => {
+    const state = getAemsState();
+    const accounting = state.profiles.find((profile) => profile.role === "ACCOUNTING" && profile.is_active)!;
+    const admin = state.profiles.find((profile) => profile.role === "ADMIN" && profile.is_active)!;
+    const validLocation = saveReference(admin, "locations", {
+      code: "LOC-REVALIDATE-VALID",
+      name: "Lokasi Valid Test",
+      parent_id: null,
+      is_active: true,
+    });
+    const batch = createAndValidateImportBatch(accounting, {
+      import_type: "ASSET_MASTER",
+      file_name: "sap-location-revalidate.xlsx",
+      file_sha256: crypto.randomUUID(),
+      commit_mode: "PARTIAL",
+      raw_rows: [
+        {
+          company_code: "2000",
+          sap_asset_no: "TEST-REVALIDATE-VALID",
+          sap_sub_no: "0000",
+          name: "Asset Valid First",
+          location_code: validLocation.code,
+        },
+        {
+          company_code: "2000",
+          sap_asset_no: "TEST-REVALIDATE-CHILD",
+          sap_sub_no: "0000",
+          name: "Asset Valid After Revalidation",
+          location_code: "",
+          location_label: "Tuban - Tuban 3",
+        },
+      ],
+    });
+
+    expect(batch.invalid_count).toBe(1);
+    commitImportBatch(accounting, batch.id);
+    expect(batch.inserted_count).toBe(1);
+    expect(batch.rows?.[0].result_status).toBe("INSERTED");
+
+    const parent = saveReference(admin, "locations", {
+      code: "LOC-REVALIDATE-TUBAN",
+      name: "Tuban",
+      parent_id: null,
+      is_active: true,
+    });
+    const child = saveReference(admin, "locations", {
+      code: "LOC-REVALIDATE-TUBAN-3",
+      name: "Tuban 3",
+      parent_id: parent.id,
+      is_active: true,
+    });
+
+    const refreshed = revalidateImportBatch(accounting, batch.id);
+    expect(refreshed.invalid_count).toBe(0);
+    expect(refreshed.rows?.[0].result_status).toBe("INSERTED");
+    expect(refreshed.rows?.[1].mapped_data.location_id).toBe(child.id);
+    expect(refreshed.inserted_count).toBe(1);
+
+    commitImportBatch(accounting, batch.id);
+    expect(state.assets.filter((asset) => asset.sap_asset_no === "TEST-REVALIDATE-VALID")).toHaveLength(1);
+    expect(state.assets.filter((asset) => asset.sap_asset_no === "TEST-REVALIDATE-CHILD")).toHaveLength(1);
+    expect(batch.inserted_count).toBe(2);
+  });
 });
