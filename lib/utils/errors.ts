@@ -20,7 +20,8 @@ export type AemsErrorCode =
   | "AE012" // Target parent is already the current active parent
   | "FILE_INVALID"
   | "BATCH_ALREADY_COMMITTED"
-  | "INTERNAL_ERROR";
+  | "INTERNAL_ERROR"
+  | "DATABASE_TIMEOUT";
 
 export class AemsError extends Error {
   public readonly code: AemsErrorCode;
