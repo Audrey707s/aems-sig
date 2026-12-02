@@ -68,7 +68,10 @@ begin
       ) into v_exists using p_changes->v_table->'upsert';
       if v_exists then raise exception 'Immutable ledger'; end if;
     else
-      select string_agg(format('target.%I = incoming.%I', a.attname, a.attname), ', ' order by a.attnum)
+      select string_agg(
+        format('target.%I = case when source.value ? %L then incoming.%I else target.%I end', a.attname, a.attname, a.attname, a.attname),
+        ', ' order by a.attnum
+      )
         into v_assignments
       from pg_attribute a
       where a.attrelid = format('public.%I', v_table)::regclass
@@ -77,7 +80,7 @@ begin
         and a.attname <> v_key;
       if v_assignments is not null then
         execute format(
-          'update public.%I target set %s from jsonb_populate_recordset(null::public.%I, $1) incoming where target.%I = incoming.%I',
+          'update public.%I target set %s from jsonb_array_elements($1) source(value) cross join lateral jsonb_populate_record(null::public.%I, source.value) incoming where target.%I = incoming.%I',
           v_table, v_assignments, v_table, v_key, v_key
         ) using p_changes->v_table->'upsert';
       end if;
