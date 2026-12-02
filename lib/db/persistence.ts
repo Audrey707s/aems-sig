@@ -124,17 +124,84 @@ export function supabasePersistenceDriver(): PersistenceDriver {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw new AemsError("INTERNAL_ERROR", "Koneksi database belum dikonfigurasi.", 503);
   // The server-only credential is never sent to a browser or returned by an API.
-  const client: SupabaseClient = createClient(url, key, {auth: {persistSession: false, autoRefreshToken: false}});
+  // Bound each PostgREST request so a stalled RPC cannot hold a Vercel function open.
+  const requestTimeoutMs = 45_000;
+  const client: SupabaseClient = createClient(url, key, {
+    auth: {persistSession: false, autoRefreshToken: false},
+    global: {
+      fetch: (input, init) => {
+        const timeoutSignal = AbortSignal.timeout(requestTimeoutMs);
+        const signal = init?.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
+        return fetch(input, {...init, signal});
+      },
+    },
+  });
+
+  const describeDatabaseError = (error: unknown) => {
+    if (error && typeof error === "object") {
+      const value = error as Record<string, unknown>;
+      return {
+        name: typeof value.name === "string" ? value.name : undefined,
+        code: typeof value.code === "string" ? value.code : undefined,
+        message: typeof value.message === "string" ? value.message : String(error),
+        details: typeof value.details === "string" ? value.details : undefined,
+        hint: typeof value.hint === "string" ? value.hint : undefined,
+        status: typeof value.status === "number" ? value.status : undefined,
+      };
+    }
+    return {message: String(error)};
+  };
+
+  const reportDatabaseFailure = (operation: "read" | "commit", error: unknown, context?: Record<string, unknown>) => {
+    const diagnostic = describeDatabaseError(error);
+    // Keep the original Supabase/PostgREST message in server logs, never expose
+    // service credentials, request payloads, or raw database details to clients.
+    console.error("[AEMS_DATABASE_FAILURE]", {
+      operation,
+      ...diagnostic,
+      ...context,
+      occurredAt: new Date().toISOString(),
+    });
+    const timedOut = diagnostic.name === "AbortError" || diagnostic.name === "TimeoutError" ||
+      /timed? ?out|aborted/i.test(diagnostic.message);
+    return new AemsError(
+      timedOut ? "DATABASE_TIMEOUT" : "INTERNAL_ERROR",
+      timedOut
+        ? "Waktu tunggu database terlampaui. Silakan coba kembali."
+        : operation === "read"
+          ? "Database tidak dapat dibaca. Silakan coba kembali."
+          : "Perubahan tidak tersimpan. Silakan coba kembali.",
+      timedOut ? 504 : 503,
+    );
+  };
+
   return {
     async read() {
-      const {data, error} = await client.rpc("aems_read_state");
-      if (error || !data || !Number.isSafeInteger(data.revision)) throw new AemsError("INTERNAL_ERROR", "Database tidak dapat dibaca. Silakan coba kembali.", 503);
-      return data as DatabaseSnapshot;
+      try {
+        const {data, error} = await client.rpc("aems_read_state");
+        if (error) throw reportDatabaseFailure("read", error);
+        if (!data || !Number.isSafeInteger(data.revision)) {
+          throw reportDatabaseFailure("read", new Error("aems_read_state returned an invalid snapshot"));
+        }
+        return data as DatabaseSnapshot;
+      } catch (error) {
+        if (error instanceof AemsError) throw error;
+        throw reportDatabaseFailure("read", error);
+      }
     },
     async commit(revision, changes) {
-      const {error} = await client.rpc("aems_apply_changes", {p_revision: revision, p_changes: changes});
-      if (error?.code === "40001") throw new AemsError("VERSION_CONFLICT", "Data telah berubah oleh pengguna lain. Muat ulang sebelum menyimpan kembali.", 409);
-      if (error) throw new AemsError("INTERNAL_ERROR", "Perubahan tidak tersimpan. Silakan coba kembali.", 503);
+      try {
+        const {error} = await client.rpc("aems_apply_changes", {p_revision: revision, p_changes: changes});
+        if (error?.code === "40001") throw new AemsError("VERSION_CONFLICT", "Data telah berubah oleh pengguna lain. Muat ulang sebelum menyimpan kembali.", 409);
+        if (error) throw reportDatabaseFailure("commit", error, {
+          revision,
+          changedTables: Object.keys(changes),
+          changedRowCounts: Object.fromEntries(Object.entries(changes).map(([table, value]) => [table, value?.upsert.length ?? 0])),
+        });
+      } catch (error) {
+        if (error instanceof AemsError) throw error;
+        throw reportDatabaseFailure("commit", error, {revision, changedTables: Object.keys(changes)});
+      }
     },
   };
 }
