@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   Play,
+  RefreshCw,
 } from "lucide-react";
 import {
   CommitMode,
