@@ -2479,7 +2479,18 @@ export function createAndValidateImportBatch(
         // hierarchical path (for example "Tuban - Tuban 2"). Resolve by code
         // first, then by exact name or the complete AEMS parent path.
         if (!loc && mapped.location_label) {
-          const locationLabel = normalizeKey(String(mapped.location_label));
+          // Normalize hierarchy separators independently from business-key
+          // normalization. SAP exports may vary spaces/dash characters around
+          // separators, while location names themselves remain unchanged.
+          const normalizePath = (value: string) =>
+            value
+              .normalize("NFKC")
+              .replace(/[–—−]/g, "-")
+              .split(/\\s*[-/]\\s*/)
+              .map((part) => normalizeKey(part))
+              .filter(Boolean)
+              .join("-");
+          const locationLabel = normalizePath(String(mapped.location_label));
           const getLocationPath = (locationId: string) => {
             const names: string[] = [];
             const visited = new Set<string>();
@@ -2492,14 +2503,18 @@ export function createAndValidateImportBatch(
                 ? state.locations.find((item) => item.id === parentId && item.is_active)
                 : undefined;
             }
-            return normalizeKey(names.join(" - "));
+            return normalizePath(names.join(" - "));
           };
-          loc = state.locations.find(
-            (item) =>
-              item.is_active &&
-              (normalizeKey(item.name) === locationLabel ||
-                getLocationPath(item.id) === locationLabel),
-          );
+          loc = state.locations.find((item) => {
+            if (!item.is_active) return false;
+            const path = getLocationPath(item.id);
+            const leaf = normalizePath(item.name);
+            return (
+              leaf === locationLabel ||
+              path === locationLabel ||
+              path.endsWith(`-${locationLabel}`)
+            );
+          });
         }
 
         if (!loc) {
@@ -2941,6 +2956,73 @@ export function createAndValidateImportBatch(
 }
 
 /**
+ * Revalidates only rows that have not been successfully committed. This allows
+ * reference masters (for example, hierarchical locations) to be corrected after
+ * preview without uploading the source workbook again.
+ */
+export function revalidateImportBatch(actor: Profile, batchId: string): ImportBatchRecord {
+  const state = getAemsState();
+  const batch = state.import_batches.find((item) => item.id === batchId);
+  if (!batch) throw new AemsError("NOT_FOUND", "Batch import tidak ditemukan.", 404);
+  if (batch.uploaded_by !== actor.id && actor.role !== "ADMIN") {
+    throw new AemsError("FORBIDDEN", "Anda bukan pemilik batch import ini.", 403);
+  }
+  if (!canRunImportType(actor, batch.import_type)) {
+    throw new AemsError("FORBIDDEN", "Anda tidak berwenang memvalidasi ulang batch ini.", 403);
+  }
+  if (batch.status === "COMMITTING") {
+    throw new AemsError("VALIDATION", "Batch sedang diproses dan tidak dapat divalidasi ulang.", 409);
+  }
+
+  const rows = batch.rows || [];
+  const pendingRows = rows.filter((row) =>
+    row.validation_status === "INVALID" &&
+    !["INSERTED", "REPLACED", "SKIPPED", "PENDING_APPROVAL"].includes(String(row.result_status)),
+  );
+  if (pendingRows.length === 0) {
+    throw new AemsError("VALIDATION", "Tidak ada baris gagal yang perlu divalidasi ulang.", 409);
+  }
+
+  // Use the same canonical validator as a new upload, but with a unique
+  // temporary fingerprint. The temporary batch is removed immediately below.
+  const temporaryBatch = createAndValidateImportBatch(actor, {
+    import_type: batch.import_type,
+    file_name: batch.file_name,
+    file_sha256: `${batch.file_sha256}:revalidate:${crypto.randomUUID()}`,
+    raw_rows: pendingRows.map((row) => row.raw_data),
+    column_map: batch.column_map,
+    commit_mode: batch.commit_mode,
+    default_action: batch.default_action,
+  });
+  state.import_batches = state.import_batches.filter((item) => item.id !== temporaryBatch.id);
+
+  pendingRows.forEach((original, index) => {
+    const refreshed = temporaryBatch.rows?.[index];
+    if (!refreshed) return;
+    original.mapped_data = refreshed.mapped_data;
+    original.key_norm = refreshed.key_norm;
+    original.display_key = refreshed.display_key;
+    original.validation_status = refreshed.validation_status;
+    original.errors = refreshed.errors;
+    original.match_status = refreshed.match_status;
+    original.action = refreshed.action;
+    original.diff = refreshed.diff;
+    original.base_row_version = refreshed.base_row_version;
+    original.result_status = null;
+    original.result_message = null;
+  });
+
+  batch.new_count = rows.filter((row) => row.validation_status === "VALID" && row.match_status === "NEW").length;
+  batch.dup_count = rows.filter((row) => row.validation_status === "VALID" && row.match_status === "DUPLICATE_DIFF").length;
+  batch.identical_count = rows.filter((row) => row.validation_status === "VALID" && row.match_status === "IDENTICAL").length;
+  batch.invalid_count = rows.filter((row) => row.validation_status === "INVALID").length;
+  batch.failed_count = rows.filter((row) => row.result_status === "FAILED").length;
+  batch.status = "READY_FOR_REVIEW";
+  batch.finished_at = null;
+  return batch;
+}
+
+/**
  * Updates per-row or global Skip/Replace decisions on a staged batch (FR-IMP-07).
  */
 export function updateImportBatchDecisions(
@@ -3102,6 +3184,11 @@ export function commitImportBatch(
       };
 
       for (const row of rows) {
+        // Rows committed by an earlier PARTIAL run are immutable in a retry.
+        // This is essential when only previously-invalid rows are revalidated.
+        if (["INSERTED", "REPLACED", "SKIPPED", "PENDING_APPROVAL"].includes(String(row.result_status))) {
+          continue;
+        }
         if (row.validation_status === "INVALID") {
           row.result_status = "FAILED";
           row.result_message = row.errors.map((e) => e.message).join("; ");
