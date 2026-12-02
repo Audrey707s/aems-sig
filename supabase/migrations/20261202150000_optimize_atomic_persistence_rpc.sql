@@ -99,7 +99,7 @@ begin
       if v_columns is null then raise exception 'No writable columns in %', v_table; end if;
 
       execute format(
-        'insert into public.%I (%s) overriding system value select %s from jsonb_populate_record(null::public.%I, $1) incoming where not exists (select 1 from public.%I existing where existing.%I::text = incoming.%I::text) on conflict do nothing',
+        'insert into public.%I (%s) overriding system value select %s from jsonb_populate_record(null::public.%I, $1) incoming where not exists (select 1 from public.%I existing where existing.%I::text = incoming.%I::text)',
         v_table, v_columns, v_columns, v_table, v_table, v_key, v_key
       ) using v_row;
     end loop;
