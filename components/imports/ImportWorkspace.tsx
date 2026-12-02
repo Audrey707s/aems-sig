@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   Play,
+  RefreshCw,
 } from "lucide-react";
 import {
   CommitMode,
@@ -197,6 +198,27 @@ export default function ImportWorkspace({ type }: { type: ImportType }) {
       setErrorMsg("Pratinjau gagal dimuat. Periksa koneksi dan coba kembali.");
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleRevalidate = async () => {
+    if (!activeBatch || activeBatch.invalid_count === 0) return;
+    setErrorMsg(null);
+    setCommitting(true);
+    try {
+      const res = await fetch(`/api/v1/imports/${activeBatch.id}/revalidate`, { method: "POST" });
+      const json = await res.json();
+      if (!res.ok) {
+        setErrorMsg(json.error?.message || "Gagal memvalidasi ulang batch import.");
+        return;
+      }
+      setActiveBatch(json.data);
+      setRowDecisions({});
+      loadHistory();
+    } catch {
+      setErrorMsg("Validasi ulang gagal. Periksa koneksi lalu coba kembali.");
+    } finally {
+      setCommitting(false);
     }
   };
 
@@ -418,6 +440,13 @@ export default function ImportWorkspace({ type }: { type: ImportType }) {
             </div>
 
             <div className="flex items-center gap-2">
+              {activeBatch.invalid_count > 0 && (
+                <button type="button" onClick={handleRevalidate} disabled={committing}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 font-bold hover:bg-amber-100 disabled:opacity-50">
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{committing ? "Memvalidasi ulang..." : "Validasi Ulang"}</span>
+                </button>
+              )}
               <a
                 href={`/api/v1/imports/${activeBatch.id}/error-report`}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#E8E2DB] text-[#1A3263] font-bold hover:bg-[#F6F4F0]"
