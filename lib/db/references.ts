@@ -1,6 +1,7 @@
 import { getAemsState } from "./store";
 import type { Profile, ReferenceItem } from "@/lib/types/domain";
 import { AemsError } from "@/lib/utils/errors";
+import { normalizeKey } from "@/lib/utils/normalize";
 export const referenceKinds = [
   "asset_categories",
   "equipment_categories",
@@ -103,6 +104,48 @@ export function saveReference(
   };
   if (old) Object.assign(old, value);
   else rows.push(value);
+
+  // When an asset category is created (or reactivated/renamed), automatically
+  // attach previously imported assets whose preserved SAP category label
+  // matches this category's name or code. Never overwrite an existing mapping.
+  if (kind === "asset_categories" && value.is_active) {
+    const categoryKeys = new Set([normalizeKey(value.name), normalizeKey(value.code)]);
+    const now = new Date().toISOString();
+    let nextAuditId = Math.max(0, ...state.audit_logs.map((entry) => entry.id)) + 1;
+    const autoMapAuditLogs = [];
+    for (const asset of state.assets) {
+      const pendingLabel = asset.attributes?.sap_category_label;
+      if (asset.deleted_at || asset.asset_category_id || pendingLabel === undefined || pendingLabel === null) continue;
+      if (!categoryKeys.has(normalizeKey(String(pendingLabel)))) continue;
+      const previousCategoryId = asset.asset_category_id;
+      asset.asset_category_id = value.id;
+      asset.row_version += 1;
+      asset.updated_at = now;
+      asset.updated_by = actor.id;
+      autoMapAuditLogs.push({
+        id: nextAuditId++,
+        occurred_at: now,
+        actor_id: actor.id,
+        actor_name: actor.full_name,
+        actor_role: actor.role,
+        entity_type: "ASSET",
+        entity_id: asset.id,
+        entity_code: asset.sap_asset_no,
+        action: "AUTO_MAP_IMPORTED_CATEGORY",
+        old_values: { asset_category_id: previousCategoryId, sap_category_label: pendingLabel },
+        new_values: { asset_category_id: value.id, category_name: value.name },
+        changed_fields: ["asset_category_id"],
+        request_id: crypto.randomUUID(),
+        ip_address: "127.0.0.1",
+        user_agent: "AEMS-Server",
+        import_batch_id: asset.source_batch_id,
+      });
+    }
+    if (autoMapAuditLogs.length > 0) {
+      state.audit_logs = [...autoMapAuditLogs.reverse(), ...state.audit_logs];
+    }
+  }
+
   state.audit_logs.unshift({
     id: Math.max(0, ...state.audit_logs.map((a) => a.id)) + 1,
     occurred_at: new Date().toISOString(),

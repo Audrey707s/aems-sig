@@ -17,6 +17,27 @@ import {
   ImportType,
 } from "@/lib/types/domain";
 
+const IMPORT_FIELD_LABELS: Record<string, string> = {
+  company_code: "Company Code",
+  sap_asset_no: "No. Aset SAP",
+  sap_sub_no: "Sub-aset SAP",
+  capitalized_on: "Tanggal Kapitalisasi",
+  useful_life: "Lifetime (Masa Umur)",
+  name: "Nama Aset",
+  description: "Deskripsi",
+  category_label: "Kategori Aset (berdasarkan nama)",
+  category_code: "Kode Kategori Aset",
+  location_code: "Kode Lokasi",
+  location_label: "Lokasi / Hierarki Lokasi",
+  cost_center: "Cost Center",
+  cost_center_description: "Deskripsi Cost Center",
+  acquisition_date: "Tanggal Perolehan",
+  acquisition_value: "Nilai Perolehan",
+  currency: "Mata Uang",
+  serial_no: "Nomor Teknis / Serial",
+  status: "Status",
+};
+
 export default function ImportWorkspace({ type }: { type: ImportType }) {
   const demoControlsEnabled = process.env.NEXT_PUBLIC_AEMS_DEMO_MODE === "true";
   const importType = type;
@@ -370,6 +391,30 @@ export default function ImportWorkspace({ type }: { type: ImportType }) {
                 Tidak Valid:{" "}
                 <b className="text-red-700">{activeBatch.invalid_count}</b>
               </p>
+              {Object.keys(activeBatch.column_map || {}).length > 0 && (
+                <div className="mt-3 rounded-lg border border-[#E8E2DB] bg-[#F8F7F4] p-3">
+                  <p className="mb-2 font-bold text-[#1A3263]">Kolom Excel yang dikenali otomatis</p>
+                  <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
+                    {Object.entries(activeBatch.column_map).map(([field, source]) => (
+                      <div key={field} className="flex min-w-0 items-start justify-between gap-2">
+                        <span className="text-[#547792]">{IMPORT_FIELD_LABELS[field] || field}</span>
+                        <span className="truncate font-semibold text-[#1A3263]" title={source}>{source}</span>
+                      </div>
+                    ))}
+                  </div>
+                  {activeBatch.rows && (() => {
+                    const pendingCategories = activeBatch.rows.filter((row) =>
+                      Boolean(row.mapped_data.attributes && (row.mapped_data.attributes as Record<string, unknown>).sap_category_label) &&
+                      !row.mapped_data.asset_category_id
+                    ).length;
+                    return pendingCategories > 0 ? (
+                      <p className="mt-2 font-semibold text-amber-700">
+                        {pendingCategories} baris kategori belum tersedia di Master Kategori. Nilai sumber tetap disimpan dan akan otomatis dipetakan saat kategori dengan nama/kode yang sama dibuat.
+                      </p>
+                    ) : null;
+                  })()}
+                </div>
+              )}
             </div>
 
             <div className="flex items-center gap-2">

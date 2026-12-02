@@ -100,40 +100,38 @@ export async function parseExcelBuffer(
 }
 
 /**
- * Detects the SAP FI-AA fixed-asset export columns used by the asset import.
- * Unconfirmed source columns are retained as candidates, not forced into
- * AEMS category/description master references.
+ * Detects SAP FI-AA and common ERP export headers by normalized aliases.
+ * Source labels are intentionally decoupled from AEMS field names.
  */
 export function detectAssetSapColumnMap(headers: string[]): Record<string, string> {
   const normalizeHeader = (value: string) =>
-    value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
+    value.toLowerCase().normalize("NFKD").replace(/[\\u0300-\\u036f]/g, "").replace(/[^a-z0-9]/g, "");
   const byName = new Map(headers.map((header) => [normalizeHeader(header), header]));
   const aliases: Record<string, string[]> = {
-    company_code: ["companycode", "company_code"],
-    sap_asset_no: ["asset", "assetnumber", "sapassetno", "sap_asset_no"],
-    sap_sub_no: ["subnumber", "subasset", "subno", "sap_sub_no"],
-    capitalized_on: ["capitalizedon", "capitalized_on"],
-    useful_life: ["life", "usefullife", "lifetime", "useful_life"],
-    name: ["assetdescription", "asset_description", "name"],
-    cost_center: ["costcenter", "cost_center"],
-    acquisition_value: ["hargaperolehan", "acquisitionvalue", "acquisition_value"],
-    location_code: ["location", "locationcode", "location_code"],
-    location_label: ["locationdescription", "location_description"],
-    category_label: ["katogori", "kategori", "category", "kategoriassetclass"],
-    cost_center_description: ["costcenterdesc", "cost_center_desc"],
-    description: ["description"],
-    category_code: ["categorycode", "category_code"],
+    company_code: ["companycode", "company", "bukrs", "company_code"],
+    sap_asset_no: ["asset", "assetnumber", "assetno", "mainassetnumber", "sapassetno", "sap_asset_no"],
+    sap_sub_no: ["subnumber", "subasset", "asset subnumber", "subno", "sap_sub_no"],
+    capitalized_on: ["capitalizedon", "capitalizationdate", "capitalizeddate", "tanggal kapitalisasi"],
+    useful_life: ["life", "usefullife", "lifetime", "usefullifeinyears", "masaumur"],
+    name: ["assetdescription", "assetname", "descriptionofasset", "namaaset", "name"],
+    cost_center: ["costcenter", "costcentre", "kostl", "cost_center"],
+    acquisition_value: ["hargaperolehan", "acquisitionvalue", "acquisitioncost", "originalvalue", "perolehan", "acquisition_value"],
+    currency: ["currency", "curr", "waers", "matauang"],
+    location_code: ["location", "locationcode", "locationid", "plantlocation", "location_code"],
+    location_label: ["locationdescription", "locationdesc", "locationhierarchy", "lokasi", "location_description"],
+    category_label: ["katogori", "kategori", "category", "assetcategory", "assetgroup", "categoryname", "kategoriasset"],
+    cost_center_description: ["costcenterdesc", "costcenterdescription", "costcentrename", "deskripsicostcenter"],
+    description: ["description", "deskripsi", "costcenterdesc", "costcenterdescription", "costcentrename"],
+    category_code: ["categorycode", "assetclasscode", "category_code"],
     asset_category_id: ["assetcategoryid", "asset_category_id"],
-    location_id: ["locationid", "location_id"],
-    acquisition_date: ["acquisitiondate", "acquisition_date"],
-    currency: ["currency"],
-    serial_no: ["serialno", "serial_no"],
-    status: ["status"],
+    acquisition_date: ["acquisitiondate", "purchasedate", "tanggalperolehan", "acquisition_date"],
+    serial_no: ["serialno", "serialnumber", "serial_no"],
+    status: ["status", "assetstatus"],
   };
 
   const result: Record<string, string> = {};
   for (const [target, candidates] of Object.entries(aliases)) {
-    const match = candidates.map((candidate) => byName.get(candidate)).find(Boolean);
+    const match = candidates.map((candidate) => byName.get(normalizeHeader(candidate))).find(Boolean);
     if (match) result[target] = match;
   }
   return result;
