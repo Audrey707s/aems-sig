@@ -75,6 +75,8 @@ export function resetAemsState(): AemsDatabaseState {
   return globalForAems.__aemsState;
 }
 
+const auditNextIdByState = new WeakMap<AemsDatabaseState, number>();
+
 function appendAuditLog(
   state: AemsDatabaseState,
   actor: Profile,
@@ -87,10 +89,13 @@ function appendAuditLog(
   changedFields: string[],
   importBatchId: string | null = null,
 ): AuditLogRecord {
-  const nextId =
-    state.audit_logs.length > 0
-      ? Math.max(...state.audit_logs.map((a) => a.id)) + 1
-      : 1;
+  // Computing Math.max over the entire audit ledger for every imported asset
+  // made a large batch quadratic. Cache the next sequence per request state.
+  let nextId = auditNextIdByState.get(state);
+  if (nextId === undefined) {
+    nextId = state.audit_logs.reduce((max, item) => Math.max(max, item.id), 0) + 1;
+  }
+  auditNextIdByState.set(state, nextId + 1);
   const record: AuditLogRecord = {
     id: nextId,
     occurred_at: new Date().toISOString(),
@@ -109,7 +114,9 @@ function appendAuditLog(
     user_agent: "AEMS-Server/1.0",
     import_batch_id: importBatchId,
   };
-  state.audit_logs.unshift(record);
+  // Batch logs append to avoid O(n) array shifts for every imported row.
+  if (importBatchId) state.audit_logs.push(record);
+  else state.audit_logs.unshift(record);
   return record;
 }
 
