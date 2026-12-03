@@ -13,7 +13,11 @@ async function handlePOST(
     const { id } = await context.params;
     const batch = revalidateImportBatch(profile, id);
     const {rows: _rows, ...batchSummary} = batch;
-    return NextResponse.json({ data: batchSummary });
+    const pendingCategoryCount = (batch.rows || []).filter(row =>
+      Boolean((row.mapped_data.attributes as Record<string, unknown> | undefined)?.sap_category_label) &&
+      !row.mapped_data.asset_category_id
+    ).length;
+    return NextResponse.json({ data: batchSummary, pending_category_count: pendingCategoryCount });
   } catch (err) {
     const formatted = formatErrorResponse(err);
     return NextResponse.json(formatted.body, { status: formatted.status });
