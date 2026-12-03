@@ -186,7 +186,7 @@ export function databaseDiff(before: DatabaseRows, after: DatabaseRows): Databas
         if (stableSerialize(previous) !== stableSerialize(row)) upsert.push(row);
         continue;
       }
-      const patch: Row = {[key]: row[key]};
+      const patch: Row = {[key]: row[key], batch_id: row.batch_id};
       let changed = false;
       for (const field of new Set([...Object.keys(previous), ...Object.keys(row)])) {
         if (field === key) continue;
