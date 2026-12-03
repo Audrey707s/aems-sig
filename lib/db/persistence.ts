@@ -462,16 +462,34 @@ export async function listImportBatchSummaries(userId: string, canViewAll: boole
 
 export async function getImportBatchRowsForMutation(batchId: string): Promise<Row[]> {
   const client = createImportReadClient();
-  const {data, error} = await client
+  const pageSize = 1000; // Supabase/PostgREST projects commonly cap responses at 1,000 rows.
+  const first = await client
     .from("import_rows")
-    .select("*")
+    .select("*", {count: "exact"})
     .eq("batch_id", batchId)
-    .order("row_number", {ascending: true});
-  if (error) {
-    console.error("[AEMS_IMPORT_READ_FAILURE]", {operation: "load_batch_for_mutation", code: error.code, message: error.message, batchId});
+    .order("row_number", {ascending: true})
+    .range(0, pageSize - 1);
+  if (first.error) {
+    console.error("[AEMS_IMPORT_READ_FAILURE]", {operation: "load_batch_for_mutation", code: first.error.code, message: first.error.message, batchId});
     throw new AemsError("INTERNAL_ERROR", "Data baris batch gagal dimuat. Silakan coba kembali.", 503);
   }
-  return (data || []) as Row[];
+  const total = first.count ?? (first.data || []).length;
+  const pages = Math.ceil(total / pageSize);
+  const remaining = await Promise.all(Array.from({length: Math.max(0, pages - 1)}, async (_, index) => {
+    const offset = (index + 1) * pageSize;
+    const {data, error} = await client
+      .from("import_rows")
+      .select("*")
+      .eq("batch_id", batchId)
+      .order("row_number", {ascending: true})
+      .range(offset, offset + pageSize - 1);
+    if (error) {
+      console.error("[AEMS_IMPORT_READ_FAILURE]", {operation: "load_batch_for_mutation_page", code: error.code, message: error.message, batchId, offset});
+      throw new AemsError("INTERNAL_ERROR", "Data baris batch gagal dimuat. Silakan coba kembali.", 503);
+    }
+    return data || [];
+  }));
+  return [...(first.data || []), ...remaining.flat()] as Row[];
 }
 
 export async function getImportBatchRowsPage(
