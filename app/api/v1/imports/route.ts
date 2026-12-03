@@ -127,8 +127,13 @@ async function handlePOST(req: NextRequest) {
       idempotency_key: req.headers.get("Idempotency-Key") || undefined,
     });
 
+    const {rows: _rows, ...batchSummary} = batch;
+    const pendingCategoryCount = (batch.rows || []).filter(row =>
+      Boolean((row.mapped_data.attributes as Record<string, unknown> | undefined)?.sap_category_label) &&
+      !row.mapped_data.asset_category_id
+    ).length;
     return NextResponse.json(
-      { data: batch, detected_headers: headers },
+      { data: batchSummary, detected_headers: headers, pending_category_count: pendingCategoryCount },
       { status: 201 }
     );
   } catch (err) {
