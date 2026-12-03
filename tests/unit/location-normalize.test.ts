@@ -3,6 +3,7 @@ import {
   isEmptyLocationPlaceholder,
   normalizeCategoryLabel,
   normalizeLocationPath,
+  normalizeSapSubNumber,
 } from "@/lib/utils/normalize";
 
 describe("SAP location normalization", () => {
@@ -29,6 +30,13 @@ describe("SAP location normalization", () => {
     expect(normalizeCategoryLabel("Bangunan&Prasarana")).toBe(
       normalizeCategoryLabel("Bangunan & Prasarana"),
     );
+  });
+
+  it("canonicalizes zero SAP subnumbers to the AEMS default 0000", () => {
+    expect(normalizeSapSubNumber("0")).toBe("0000");
+    expect(normalizeSapSubNumber(0)).toBe("0000");
+    expect(normalizeSapSubNumber("0000")).toBe("0000");
+    expect(normalizeSapSubNumber("0001")).toBe("0001");
   });
 
 });
