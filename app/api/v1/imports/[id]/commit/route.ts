@@ -14,7 +14,8 @@ async function handlePOST(
     const idempotencyKey =
       req.headers.get("Idempotency-Key") || undefined;
     const committed = commitImportBatch(profile, id, idempotencyKey);
-    return NextResponse.json({ data: committed });
+    const {rows: _rows, ...batchSummary} = committed;
+    return NextResponse.json({ data: batchSummary });
   } catch (err) {
     const formatted = formatErrorResponse(err);
     return NextResponse.json(formatted.body, { status: formatted.status });
