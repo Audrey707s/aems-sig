@@ -57,6 +57,32 @@ export default function ImportWorkspace({ type }: { type: ImportType }) {
     Record<number, DuplicateRowDecision>
   >({});
   const [history, setHistory] = useState<ImportBatchRecord[]>([]);
+  const [rowsPage, setRowsPage] = useState(1);
+  const [rowsTotalPages, setRowsTotalPages] = useState(1);
+  const [rowsTotal, setRowsTotal] = useState(0);
+  const [pendingCategoryCount, setPendingCategoryCount] = useState(0);
+
+  const loadBatchRows = useCallback(async (batchId: string, page = 1) => {
+    const res = await fetch(`/api/v1/imports/${batchId}/rows?page=${page}&page_size=100`);
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error?.message || "Baris batch gagal dimuat.");
+    setActiveBatch(current => current?.id === batchId ? {...current, rows: json.rows || []} : current);
+    setRowsPage(json.pagination?.page || 1);
+    setRowsTotalPages(json.pagination?.total_pages || 1);
+    setRowsTotal(json.pagination?.total || 0);
+    setPendingCategoryCount(json.pending_category_count || 0);
+  }, []);
+
+  const handleSelectBatch = async (batch: ImportBatchRecord) => {
+    setActiveBatch({...batch, rows: []});
+    setRowDecisions({});
+    setErrorMsg(null);
+    try {
+      await loadBatchRows(batch.id, 1);
+    } catch {
+      setErrorMsg("Detail baris batch gagal dimuat. Silakan coba kembali.");
+    }
+  };
 
   const loadHistory = useCallback(async () => {
     try {
@@ -101,8 +127,9 @@ export default function ImportWorkspace({ type }: { type: ImportType }) {
         setErrorMsg(json.error?.message || "Gagal memvalidasi berkas Excel.");
         return;
       }
-      setActiveBatch(json.data);
+      setActiveBatch({...json.data, rows: []});
       setRowDecisions({});
+      await loadBatchRows(json.data.id, 1);
       loadHistory();
     } catch {
       setErrorMsg("Pratinjau gagal dimuat. Periksa koneksi dan coba kembali.");
@@ -191,8 +218,9 @@ export default function ImportWorkspace({ type }: { type: ImportType }) {
         setErrorMsg(json.error?.message || "Gagal membuat pratinjau contoh.");
         return;
       }
-      setActiveBatch(json.data);
+      setActiveBatch({...json.data, rows: []});
       setRowDecisions({});
+      await loadBatchRows(json.data.id, 1);
       loadHistory();
     } catch {
       setErrorMsg("Pratinjau gagal dimuat. Periksa koneksi dan coba kembali.");
@@ -212,8 +240,9 @@ export default function ImportWorkspace({ type }: { type: ImportType }) {
         setErrorMsg(json.error?.message || "Gagal memvalidasi ulang batch import.");
         return;
       }
-      setActiveBatch(json.data);
+      setActiveBatch({...json.data, rows: []});
       setRowDecisions({});
+      await loadBatchRows(json.data.id, 1);
       loadHistory();
     } catch {
       setErrorMsg("Validasi ulang gagal. Periksa koneksi lalu coba kembali.");
@@ -247,7 +276,8 @@ export default function ImportWorkspace({ type }: { type: ImportType }) {
         setErrorMsg(json.error?.message || "Gagal menjalankan commit import.");
         return;
       }
-      setActiveBatch(json.data);
+      setActiveBatch({...json.data, rows: []});
+      await loadBatchRows(json.data.id, 1);
       loadHistory();
     } catch {
       setErrorMsg(
@@ -424,17 +454,11 @@ export default function ImportWorkspace({ type }: { type: ImportType }) {
                       </div>
                     ))}
                   </div>
-                  {activeBatch.rows && (() => {
-                    const pendingCategories = activeBatch.rows.filter((row) =>
-                      Boolean(row.mapped_data.attributes && (row.mapped_data.attributes as Record<string, unknown>).sap_category_label) &&
-                      !row.mapped_data.asset_category_id
-                    ).length;
-                    return pendingCategories > 0 ? (
-                      <p className="mt-2 font-semibold text-amber-700">
-                        {pendingCategories} baris kategori belum tersedia di Master Kategori. Nilai sumber tetap disimpan dan akan otomatis dipetakan saat kategori dengan nama/kode yang sama dibuat.
-                      </p>
-                    ) : null;
-                  })()}
+                  {pendingCategoryCount > 0 && (
+                    <p className="mt-2 font-semibold text-amber-700">
+                      {pendingCategoryCount} baris kategori belum tersedia di Master Kategori. Nilai sumber tetap disimpan dan akan otomatis dipetakan saat kategori dengan nama/kode yang sama dibuat.
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -567,6 +591,20 @@ export default function ImportWorkspace({ type }: { type: ImportType }) {
               </tbody>
             </table>
           </div>
+          <div className="mt-3 flex flex-col gap-2 border-t border-[#E8E2DB] pt-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs text-[#547792]">
+              {rowsTotal === 0 ? "Belum ada baris." : `Menampilkan ${(rowsPage - 1) * 100 + 1}–${Math.min(rowsPage * 100, rowsTotal)} dari ${rowsTotal.toLocaleString("id-ID")} baris`}
+            </p>
+            <div className="flex items-center gap-2">
+              <button type="button" disabled={rowsPage <= 1 || committing}
+                onClick={() => loadBatchRows(activeBatch.id, rowsPage - 1)}
+                className="rounded-lg border border-[#E8E2DB] px-3 py-1.5 text-xs font-bold text-[#1A3263] disabled:opacity-40">Sebelumnya</button>
+              <span className="text-xs font-semibold text-[#547792]">Halaman {rowsPage} / {rowsTotalPages}</span>
+              <button type="button" disabled={rowsPage >= rowsTotalPages || committing}
+                onClick={() => loadBatchRows(activeBatch.id, rowsPage + 1)}
+                className="rounded-lg border border-[#E8E2DB] px-3 py-1.5 text-xs font-bold text-[#1A3263] disabled:opacity-40">Berikutnya</button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -597,7 +635,7 @@ export default function ImportWorkspace({ type }: { type: ImportType }) {
                 {history.map((b) => (
                   <tr
                     key={b.id}
-                    onClick={() => setActiveBatch(b)}
+                    onClick={() => void handleSelectBatch(b)}
                     className="hover:bg-[#F6F4F0]/60 cursor-pointer"
                   >
                     <td className="py-2.5 px-3 text-[#547792]">
