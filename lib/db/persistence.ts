@@ -455,7 +455,11 @@ export async function listImportBatchSummaries(userId: string, canViewAll: boole
     console.error("[AEMS_IMPORT_READ_FAILURE]", {operation: "list_batches", code: error.code, message: error.message});
     throw new AemsError("INTERNAL_ERROR", "Riwayat import gagal dimuat. Silakan coba kembali.", 503);
   }
-  return (data || []).map(({rows: _rows, ...batch}) => batch as Row);
+  return (data || []).map(batch => {
+    const summary = {...batch};
+    delete summary.rows;
+    return summary as Row;
+  });
 }
 
 export async function getImportBatchRowsForMutation(batchId: string): Promise<Row[]> {
@@ -517,7 +521,8 @@ export async function getImportBatchRowsPage(
     console.error("[AEMS_IMPORT_READ_FAILURE]", {operation: "get_rows_page", code: error.code, message: error.message, batchId});
     throw new AemsError("INTERNAL_ERROR", "Baris batch import gagal dimuat. Silakan coba kembali.", 503);
   }
-  const {rows: _rows, ...batchSummary} = batch as Record<string, unknown>;
+  const batchSummary = {...batch} as Record<string, unknown>;
+  delete batchSummary.rows;
   return {batch: batchSummary, rows: (rows || []) as Row[], total: count || 0};
 }
 
