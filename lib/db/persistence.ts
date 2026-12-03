@@ -36,7 +36,7 @@ function stableSerialize(value: unknown): string {
     const object = value as Record<string, unknown>;
     return `{${Object.keys(object).sort().map(key => `${JSON.stringify(key)}:${stableSerialize(object[key])}`).join(",")}}`;
   }
-  return JSON.stringify(value);
+  return JSON.stringify(value) ?? "undefined";
 }
 
 /** Reconstruct domain relationships from normalized tables, without any seed fallback. */
