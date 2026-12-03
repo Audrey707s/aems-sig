@@ -25,7 +25,20 @@ const keyFor = (table: TableName) => table === "app_settings" ? "key" : table ==
 // Display fallbacks must not become persisted changes when their database snapshot was null.
 function withDisplayFallback<T extends Row>(row: T, key: string, value: unknown): T {
   if (row[key] == null && value != null) {
-    Object.defineProperty(row, key, {value, writable: true, configurable: true, enumerable: false});
+    let fallback = value;
+    Object.defineProperty(row, key, {
+      configurable: true,
+      enumerable: false,
+      get() { return fallback; },
+      set(next: unknown) {
+        Object.defineProperty(this, key, {
+          value: next,
+          writable: true,
+          configurable: true,
+          enumerable: true,
+        });
+      },
+    });
   }
   return row;
 }
