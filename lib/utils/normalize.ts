@@ -57,9 +57,9 @@ export function normalizeLocationPath(raw: string): string {
 export function normalizeCategoryLabel(raw: string): string {
   return String(raw ?? "")
     .normalize("NFKD")
-    .replace(/[\\u0300-\\u036f]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .toUpperCase()
-    .replace(/\\bDAN\\b/g, "")
+    .replace(/\bDAN\b/g, "")
     .replace(/[^A-Z0-9]/g, "");
 }
 
