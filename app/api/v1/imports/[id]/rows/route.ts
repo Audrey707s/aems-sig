@@ -24,9 +24,24 @@ async function handleGET(
       throw new AemsError("FORBIDDEN", "Akses ditolak ke batch import pengguna lain.", 403);
     }
 
+    const rows = batch.rows || [];
+    const url = new URL(_req.url);
+    const page = Math.max(1, Number.parseInt(url.searchParams.get("page") || "1", 10) || 1);
+    const pageSize = Math.min(200, Math.max(1, Number.parseInt(url.searchParams.get("page_size") || "100", 10) || 100));
+    const total = rows.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const safePage = Math.min(page, totalPages);
+    const {rows: _batchRows, ...batchSummary} = batch;
+    const pendingCategoryCount = rows.filter(row =>
+      Boolean((row.mapped_data.attributes as Record<string, unknown> | undefined)?.sap_category_label) &&
+      !row.mapped_data.asset_category_id
+    ).length;
+
     return NextResponse.json({
-      data: batch,
-      rows: batch.rows || [],
+      data: batchSummary,
+      rows: rows.slice((safePage - 1) * pageSize, safePage * pageSize),
+      pending_category_count: pendingCategoryCount,
+      pagination: {page: safePage, page_size: pageSize, total, total_pages: totalPages},
     });
   } catch (err) {
     const formatted = formatErrorResponse(err);
