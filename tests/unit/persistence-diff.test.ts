@@ -90,6 +90,7 @@ describe("AEMS persistence diff", () => {
 
     expect(patch).toEqual({
       id: "60000000-0000-4000-8000-000000000001",
+      batch_id: "60000000-0000-4000-8000-000000000002",
       result_status: "INSERTED",
       result_message: "Berhasil ditambahkan",
     });
