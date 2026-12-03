@@ -277,9 +277,7 @@ export function supabasePersistenceDriver(): PersistenceDriver {
     if (batchIds.length) {
       const loadedRows: Row[] = [];
       for (const batchId of batchIds) {
-        const {data, error} = await client.from("import_rows").select("*").eq("batch_id", batchId);
-        if (error) throw error;
-        loadedRows.push(...(data || []) as Row[]);
+        loadedRows.push(...await getImportBatchRowsForMutation(batchId));
       }
       latest.tables.import_rows = [
         ...latest.tables.import_rows.filter(row => !batchIds.includes(String(row.batch_id))),
