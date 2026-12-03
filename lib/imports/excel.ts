@@ -88,7 +88,15 @@ export async function parseExcelBuffer(
       if (val !== null && val !== undefined && String(val).trim() !== "") {
         hasAnyValue = true;
       }
-      rowObj[headerKey] = val ?? "";
+      // Duplicate source headers are common in ERP exports. A trailing blank
+      // duplicate column must not erase an earlier populated value.
+      const existingValue = rowObj[headerKey];
+      if (
+        (val !== null && val !== undefined && String(val).trim() !== "") ||
+        existingValue === undefined
+      ) {
+        rowObj[headerKey] = val ?? "";
+      }
     });
 
     if (hasAnyValue) {
@@ -119,7 +127,7 @@ export function detectAssetSapColumnMap(headers: string[]): Record<string, strin
     currency: ["currency", "curr", "waers", "matauang"],
     location_code: ["location", "locationcode", "locationid", "plantlocation", "location_code"],
     location_label: ["locationdescription", "locationdesc", "locationhierarchy", "lokasi", "location_description"],
-    category_label: ["katogori", "kategori", "category", "assetcategory", "assetgroup", "categoryname", "kategoriasset"],
+    category_label: ["kategori", "katogori", "category", "assetcategory", "assetgroup", "categoryname", "kategoriasset"],
     cost_center_description: ["costcenterdesc", "costcenterdescription", "costcentrename", "deskripsicostcenter"],
     description: ["description", "deskripsi", "costcenterdesc", "costcenterdescription", "costcentrename"],
     category_code: ["categorycode", "assetclasscode", "category_code"],
