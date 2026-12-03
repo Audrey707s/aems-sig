@@ -36,9 +36,58 @@ export function normalizeKey(
 }
 
 /**
+ * Normalizes a hierarchical location label from ERP exports.
+ * Removes trailing bracketed annotations while preserving the actual path.
+ */
+export function normalizeLocationPath(raw: string): string {
+  return String(raw ?? "")
+    .normalize("NFKC")
+    .replace(/[–—−]/g, "-")
+    .replace(/\s*\[[^\]]*\]\s*$/g, "")
+    .split(/\s*[-/]\s*/)
+    .map((part) => normalizeKey(part))
+    .filter(Boolean)
+    .join("-");
+}
+
+/**
+ * Compares ERP category labels independent of punctuation and the Indonesian
+ * conjunction "dan" versus an ampersand in the AEMS master category name.
+ */
+export function normalizeCategoryLabel(raw: string): string {
+  return String(raw ?? "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase()
+    .replace(/\bDAN\b/g, "")
+    .replace(/[^A-Z0-9]/g, "");
+}
+
+/** Treat empty cells and the common SAP placeholder "0" as no location. */
+export function isEmptyLocationPlaceholder(raw: unknown): boolean {
+  if (raw === null || raw === undefined) return true;
+  const value = String(raw).trim();
+  return value === "" || value === "0";
+}
+
+/**
  * Builds canonical composite business key for SAP Asset (BR-ID-02):
  * (company_code, normalized_asset_no, sub_number)
  */
+/**
+ * SAP represents the main asset sub-number as zero, while AEMS stores it as
+ * the canonical four-character value "0000".
+ */
+export function normalizeSapSubNumber(
+  raw: unknown,
+  defaultValue = "0000",
+): string {
+  const candidate =
+    typeof raw === "string" || typeof raw === "number" ? raw : defaultValue;
+  const normalized = normalizeKey(candidate || defaultValue);
+  return /^0+$/.test(normalized) ? normalizeKey(defaultValue) : normalized;
+}
+
 export function buildAssetCompositeKey(
   companyCode: string | null | undefined,
   sapAssetNo: string | null | undefined,
@@ -47,7 +96,7 @@ export function buildAssetCompositeKey(
 ): string {
   const cc = normalizeKey(companyCode || "MAIN");
   const assetNorm = normalizeKey(sapAssetNo, options);
-  const sub = normalizeKey(sapSubNo || "0000");
+  const sub = normalizeSapSubNumber(sapSubNo, "0000");
   return `${cc}::${assetNorm}::${sub}`;
 }
 

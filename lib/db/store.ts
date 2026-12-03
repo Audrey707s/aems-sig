@@ -31,7 +31,11 @@ import { AemsError } from "@/lib/utils/errors";
 import {
   buildAssetCompositeKey,
   buildEquipmentCompositeKey,
+  isEmptyLocationPlaceholder,
+  normalizeCategoryLabel,
   normalizeKey,
+  normalizeLocationPath,
+  normalizeSapSubNumber,
 } from "@/lib/utils/normalize";
 import { canRunImportType, hasPermission } from "@/lib/permissions/rbac";
 
@@ -491,8 +495,9 @@ export function createAsset(
   const companyCode = normalizeKey(
     input.company_code || state.app_settings.normalization.default_company_code,
   );
-  const subNo = normalizeKey(
-    input.sap_sub_no || state.app_settings.normalization.default_sub_no,
+  const subNo = normalizeSapSubNumber(
+    input.sap_sub_no,
+    state.app_settings.normalization.default_sub_no,
   );
   const assetKeyNorm = normalizeKey(input.sap_asset_no, normOpts);
 
@@ -505,7 +510,7 @@ export function createAsset(
     (a) =>
       normalizeKey(a.company_code) === companyCode &&
       a.asset_key_norm === assetKeyNorm &&
-      normalizeKey(a.sap_sub_no) === subNo,
+      normalizeSapSubNumber(a.sap_sub_no, state.app_settings.normalization.default_sub_no) === subNo,
   );
 
   if (existing) {
@@ -639,7 +644,9 @@ export function updateAsset(
 
   const nextCompany = input.company_code?.trim() ?? asset.company_code;
   const nextNumber = input.sap_asset_no?.trim() ?? asset.sap_asset_no;
-  const nextSub = input.sap_sub_no?.trim() ?? asset.sap_sub_no;
+  const nextSub = input.sap_sub_no !== undefined
+    ? normalizeSapSubNumber(input.sap_sub_no, state.app_settings.normalization.default_sub_no)
+    : asset.sap_sub_no;
   const identityChanged =
     nextCompany !== asset.company_code ||
     nextNumber !== asset.sap_asset_no ||
@@ -661,7 +668,7 @@ export function updateAsset(
         (a) =>
           a.id !== asset.id &&
           a.company_code === nextCompany &&
-          a.sap_sub_no === nextSub &&
+          normalizeSapSubNumber(a.sap_sub_no, state.app_settings.normalization.default_sub_no) === nextSub &&
           a.asset_key_norm === normalizeKey(nextNumber),
       )
     )
@@ -2365,7 +2372,9 @@ export function createAndValidateImportBatch(
       }
       // Keep source labels and additional SAP fields for traceability while
       // resolving known category labels to the AEMS category master when possible.
-      addImportedAttribute("category_label", "sap_category_label");
+      if (!isEmptyLocationPlaceholder(mapped.category_label)) {
+        addImportedAttribute("category_label", "sap_category_label");
+      }
       addImportedAttribute("cost_center_description", "sap_cost_center_description");
       // Direct-key rows (used by API clients/tests) are already normalized
       // and must not be re-imported as arbitrary source columns. Preserve only
@@ -2397,9 +2406,10 @@ export function createAndValidateImportBatch(
           state.app_settings.normalization.default_company_code,
       ).trim();
       const sapAssetNo = String(mapped.sap_asset_no ?? "").trim();
-      const sapSubNo = String(
-        mapped.sap_sub_no || state.app_settings.normalization.default_sub_no,
-      ).trim();
+      const sapSubNo = normalizeSapSubNumber(
+        mapped.sap_sub_no,
+        state.app_settings.normalization.default_sub_no,
+      );
       const name = String(mapped.name ?? "").trim();
 
       if (!sapAssetNo) {
@@ -2442,11 +2452,12 @@ export function createAndValidateImportBatch(
       // Resolve the SAP category label against active AEMS categories. An
       // unknown label is retained as metadata and remains eligible for later
       // automatic mapping when an Admin creates the matching master category.
-      if (mapped.category_label) {
-        const categoryLabel = normalizeKey(String(mapped.category_label));
+      if (!isEmptyLocationPlaceholder(mapped.category_label)) {
+        const categoryLabel = normalizeCategoryLabel(String(mapped.category_label));
+        const categoryCode = normalizeKey(String(mapped.category_label));
         const category = state.asset_categories.find(
           (item) => item.is_active &&
-            (normalizeKey(item.name) === categoryLabel || normalizeKey(item.code) === categoryLabel),
+            (normalizeCategoryLabel(item.name) === categoryLabel || normalizeKey(item.code) === categoryCode),
         );
         if (category) mapped.asset_category_id = category.id;
       }
@@ -2470,33 +2481,26 @@ export function createAndValidateImportBatch(
         }
       }
 
-      if (mapped.location_code || mapped.location_label) {
-        const locCode = normalizeKey(String(mapped.location_code ?? ""));
-        let loc = locCode
+      const locationCode = isEmptyLocationPlaceholder(mapped.location_code)
+        ? ""
+        : normalizeKey(String(mapped.location_code));
+      const locationLabel = isEmptyLocationPlaceholder(mapped.location_label)
+        ? ""
+        : String(mapped.location_label).trim();
+
+      if (locationCode || locationLabel) {
+        let loc = locationCode
           ? state.locations.find(
               (item) =>
                 item.is_active &&
-                (normalizeKey(item.code) === locCode ||
-                  normalizeKey(item.name) === locCode),
+                (normalizeKey(item.code) === locationCode ||
+                  normalizeKey(item.name) === locationCode),
             )
           : undefined;
 
-        // SAP exports may provide a location code and a human-readable
-        // hierarchical path (for example "Tuban - Tuban 2"). Resolve by code
-        // first, then by exact name or the complete AEMS parent path.
-        if (!loc && mapped.location_label) {
-          // Normalize hierarchy separators independently from business-key
-          // normalization. SAP exports may vary spaces/dash characters around
-          // separators, while location names themselves remain unchanged.
-          const normalizePath = (value: string) =>
-            value
-              .normalize("NFKC")
-              .replace(/[–—−]/g, "-")
-              .split(/\s*[-/]\s*/)
-              .map((part) => normalizeKey(part))
-              .filter(Boolean)
-              .join("-");
-          const locationLabel = normalizePath(String(mapped.location_label));
+        // Resolve ERP location paths after removing trailing source annotations.
+        if (!loc && locationLabel) {
+          const normalizedLabel = normalizeLocationPath(locationLabel);
           const getLocationPath = (locationId: string) => {
             const names: string[] = [];
             const visited = new Set<string>();
@@ -2509,22 +2513,22 @@ export function createAndValidateImportBatch(
                 ? state.locations.find((item) => item.id === parentId && item.is_active)
                 : undefined;
             }
-            return normalizePath(names.join(" - "));
+            return normalizeLocationPath(names.join(" - "));
           };
           loc = state.locations.find((item) => {
             if (!item.is_active) return false;
             const path = getLocationPath(item.id);
-            const leaf = normalizePath(item.name);
+            const leaf = normalizeLocationPath(item.name);
             return (
-              leaf === locationLabel ||
-              path === locationLabel ||
-              path.endsWith(`-${locationLabel}`)
+              leaf === normalizedLabel ||
+              path === normalizedLabel ||
+              path.endsWith(`-${normalizedLabel}`)
             );
           });
         }
 
         if (!loc) {
-          const sourceLocation = mapped.location_label || mapped.location_code;
+          const sourceLocation = locationLabel || locationCode;
           errors.push({
             code: "INVALID_REF",
             field: "location_code",
@@ -3215,8 +3219,9 @@ export function commitImportBatch(
             state.app_settings.normalization.default_company_code,
         );
         const sapAssetNo = String(m.sap_asset_no).trim();
-        const sapSubNo = String(
-          m.sap_sub_no || state.app_settings.normalization.default_sub_no,
+        const sapSubNo = normalizeSapSubNumber(
+          m.sap_sub_no,
+          state.app_settings.normalization.default_sub_no,
         );
         const keyNorm = buildAssetCompositeKey(
           companyCode,

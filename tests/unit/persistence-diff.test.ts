@@ -1,6 +1,7 @@
 import {describe, expect, it} from "vitest";
 import {createInitialSeedState} from "@/lib/db/seed-data";
 import {
+  changesMatchPersistedState,
   databaseDiff,
   flattenDatabase,
   hydrateDatabase,
@@ -62,4 +63,32 @@ describe("AEMS persistence diff", () => {
 
     expect(databaseDiff(before, after)).toEqual({});
   });
+  it("recognizes a commit after an ambiguous network response only when every row matches", () => {
+    const raw = databaseFixture();
+    const before = flattenDatabase(hydrateDatabase(structuredClone(raw)));
+    const state = hydrateDatabase(structuredClone(raw));
+    state.assets[0].name = "Nama aset yang diperbarui";
+    const changes = databaseDiff(before, flattenDatabase(state));
+    const persisted = flattenDatabase(state);
+
+    expect(changesMatchPersistedState(changes, persisted)).toBe(true);
+
+    const staleState = structuredClone(persisted);
+    staleState.assets[0].name = "Nama lama";
+    expect(changesMatchPersistedState(changes, staleState)).toBe(false);
+  });
+
+  it("does not treat a partially applied change set as a successful commit", () => {
+    const raw = databaseFixture();
+    const before = flattenDatabase(hydrateDatabase(structuredClone(raw)));
+    const state = hydrateDatabase(structuredClone(raw));
+    state.assets[0].name = "Nama aset baru";
+    state.locations[0].name = "Lokasi baru";
+    const changes = databaseDiff(before, flattenDatabase(state));
+    const partiallyPersisted = flattenDatabase(structuredClone(hydrateDatabase(structuredClone(raw))));
+    partiallyPersisted.assets[0].name = "Nama aset baru";
+
+    expect(changesMatchPersistedState(changes, partiallyPersisted)).toBe(false);
+  });
+
 });

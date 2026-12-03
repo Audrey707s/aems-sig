@@ -60,10 +60,16 @@ export async function parseExcelBuffer(
   }
 
   const headers: string[] = [];
+  const headerOccurrences = new Map<string, number>();
   const headerRow = worksheet.getRow(1);
   headerRow.eachCell({ includeEmpty: false }, (cell, colNumber) => {
     const val = extractCellPrimitive(cell.value);
-    headers[colNumber] = String(val ?? `col_${colNumber}`).trim();
+    const baseHeader = String(val ?? `col_${colNumber}`).trim();
+    const occurrence = (headerOccurrences.get(baseHeader) ?? 0) + 1;
+    headerOccurrences.set(baseHeader, occurrence);
+    // Keep repeated ERP column labels distinct instead of silently overwriting
+    // one source column with another while building each row object.
+    headers[colNumber] = occurrence === 1 ? baseHeader : `${baseHeader}__${occurrence}`;
   });
 
   const validHeaders = headers.filter(Boolean);
@@ -88,7 +94,15 @@ export async function parseExcelBuffer(
       if (val !== null && val !== undefined && String(val).trim() !== "") {
         hasAnyValue = true;
       }
-      rowObj[headerKey] = val ?? "";
+      // Duplicate source headers are common in ERP exports. A trailing blank
+      // duplicate column must not erase an earlier populated value.
+      const existingValue = rowObj[headerKey];
+      if (
+        (val !== null && val !== undefined && String(val).trim() !== "") ||
+        existingValue === undefined
+      ) {
+        rowObj[headerKey] = val ?? "";
+      }
     });
 
     if (hasAnyValue) {
