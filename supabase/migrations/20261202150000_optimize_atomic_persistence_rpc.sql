@@ -71,8 +71,8 @@ begin
 
       if v_assignments is not null then
         execute format(
-          'update public.%I target set %s from jsonb_array_elements($1) incoming(value) cross join lateral jsonb_populate_record(null::public.%I, incoming.value) parsed where target.%I::text = incoming.value->>%L',
-          v_table, v_assignments, v_table, v_key, v_key
+          'update public.%I target set %s from jsonb_array_elements($1) incoming(value) cross join lateral jsonb_populate_record(null::public.%I, incoming.value) parsed where target.%I::text = incoming.value->>%L and (incoming.value - %L) <> '{}'::jsonb',
+          v_table, v_assignments, v_table, v_key, v_key, v_key
         ) using p_changes->v_table->'upsert';
       end if;
     end if;
@@ -114,8 +114,7 @@ begin
   if p_changes ? 'audit_logs' then
     perform setval(pg_get_serial_sequence('public.audit_logs','id'), greatest(coalesce((select max(id) from public.audit_logs),1),1), true);
   end if;
-  update aems_internal.revision set version = version + 1 where id returning version into v_current;
-  return v_current;
+  return (select version from aems_internal.revision where id);
 end;
 $$;
 revoke all on function public.aems_apply_changes(bigint,jsonb) from public, anon, authenticated;
