@@ -262,10 +262,29 @@ export function supabasePersistenceDriver(): PersistenceDriver {
     );
   };
 
+  const readTablesForChanges = async (latest: {tables: DatabaseRows}, changeSet: DatabaseChanges) => {
+    const batchIds = [...new Set((changeSet.import_rows?.upsert ?? [])
+      .map(row => String(row.batch_id || ""))
+      .filter(Boolean))];
+    if (batchIds.length) {
+      const loadedRows: Row[] = [];
+      for (const batchId of batchIds) {
+        const {data, error} = await client.from("import_rows").select("*").eq("batch_id", batchId);
+        if (error) throw error;
+        loadedRows.push(...(data || []) as Row[]);
+      }
+      latest.tables.import_rows = [
+        ...latest.tables.import_rows.filter(row => !batchIds.includes(String(row.batch_id))),
+        ...loadedRows,
+      ];
+    }
+    return flattenDatabase(hydrateDatabase(latest.tables));
+  };
+
   return {
     async read() {
       try {
-        const {data, error} = await client.rpc("aems_read_state");
+        const {data, error} = await client.rpc("aems_read_state_light");
         if (error) throw reportDatabaseFailure("read", error);
         if (!data || !Number.isSafeInteger(data.revision)) {
           throw reportDatabaseFailure("read", new Error("aems_read_state returned an invalid snapshot"));
@@ -302,9 +321,9 @@ export function supabasePersistenceDriver(): PersistenceDriver {
           changedRowCounts: Object.fromEntries(Object.entries(changeSet).map(([table, value]) => [table, (value?.upsert.length ?? 0) + (value?.remove.length ?? 0)])),
         });
         try {
-          const {data: latest, error: readError} = await client.rpc("aems_read_state");
+          const {data: latest, error: readError} = await client.rpc("aems_read_state_light");
           if (!readError && latest?.tables && Number.isSafeInteger(latest.revision)) {
-            const persisted = flattenDatabase(hydrateDatabase(latest.tables as DatabaseRows));
+            const persisted = await readTablesForChanges(latest as {tables: DatabaseRows}, changeSet);
             if (changesMatchPersistedState(changeSet, persisted)) return Number(latest.revision);
           }
         } catch {
@@ -361,9 +380,9 @@ export function supabasePersistenceDriver(): PersistenceDriver {
               staged = true;
             } catch (error) {
               if (!(error instanceof AemsError) || error.code !== "VERSION_CONFLICT" || attempt === 2) throw error;
-              const {data: latest, error: readError} = await client.rpc("aems_read_state");
+              const {data: latest, error: readError} = await client.rpc("aems_read_state_light");
               if (readError || !latest?.tables || !Number.isSafeInteger(latest.revision)) throw error;
-              const persisted = flattenDatabase(hydrateDatabase(latest.tables as DatabaseRows));
+              const persisted = await readTablesForChanges(latest as {tables: DatabaseRows}, chunk);
               if (changesMatchPersistedState(chunk, persisted)) {
                 nextRevision = Number(latest.revision);
                 staged = true;
@@ -385,7 +404,7 @@ export function supabasePersistenceDriver(): PersistenceDriver {
         // Staging is intentionally resumable only by a fresh upload; never expose
         // a partially persisted batch as READY. Best-effort mark it FAILED.
         try {
-          const {data: latest} = await client.rpc("aems_read_state");
+          const {data: latest} = await client.rpc("aems_read_state_light");
           if (Number.isSafeInteger(latest?.revision)) {
             await client.rpc("aems_apply_changes", {
               p_revision: Number(latest.revision),
