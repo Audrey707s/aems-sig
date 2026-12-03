@@ -1,7 +1,5 @@
--- Set-based AEMS persistence writes. All changes remain inside one PostgreSQL transaction.
--- The public RPC signature and revision guard stay compatible with the existing app.
-begin;
-
+-- Atomic, set-based updates with sparse-patch semantics.
+-- Missing JSON keys preserve existing column values; explicit JSON null clears them.
 create or replace function public.aems_apply_changes(p_revision bigint, p_changes jsonb) returns bigint
 language plpgsql security invoker set search_path = '' as $$
 declare
@@ -22,7 +20,7 @@ begin
   if p_changes is null or jsonb_typeof(p_changes) <> 'object' then
     raise exception 'Invalid AEMS changes' using errcode = '22023';
   end if;
-  if exists(select 1 from jsonb_object_keys(p_changes) k where not k = any(v_allowed)) then
+  if exists(select 1 from jsonb_object_keys(p_changes) as keys(name) where not name = any(v_allowed)) then
     raise exception 'Unknown AEMS table' using errcode = '22023';
   end if;
 
@@ -40,65 +38,54 @@ begin
       where equipment_id in (select value::uuid from jsonb_array_elements_text(p_changes->v_table->'remove'));
     end if;
 
-    if jsonb_array_length(coalesce(p_changes->v_table->'upsert','[]'::jsonb)) = 0 then
-      continue;
-    end if;
+    if jsonb_array_length(coalesce(p_changes->v_table->'upsert','[]'::jsonb)) = 0 then continue; end if;
 
     if exists (
-      select 1
-      from jsonb_array_elements(coalesce(p_changes->v_table->'upsert','[]'::jsonb)) e(value)
+      select 1 from jsonb_array_elements(p_changes->v_table->'upsert') as e(value)
       where e.value->>v_key is null
-    ) then
-      raise exception 'Missing row identity in %', v_table using errcode = '22023';
-    end if;
+    ) then raise exception 'Missing row identity in %', v_table using errcode = '22023'; end if;
     if exists (
-      select 1
-      from jsonb_array_elements(coalesce(p_changes->v_table->'upsert','[]'::jsonb)) e(value)
+      select 1 from jsonb_array_elements(p_changes->v_table->'upsert') as e(value)
       group by e.value->>v_key having count(*) > 1
-    ) then
-      raise exception 'Duplicate row identity in %', v_table using errcode = '22023';
-    end if;
+    ) then raise exception 'Duplicate row identity in %', v_table using errcode = '22023'; end if;
 
-    -- Existing mutable rows are updated in one set-based statement per table.
-    -- Ledger tables are append-only: an attempted update remains a hard error.
     if v_table in ('audit_logs','mapping_history') then
       execute format(
-        'select exists(select 1 from public.%I target join jsonb_populate_recordset(null::public.%I, $1) incoming on target.%I = incoming.%I)',
-        v_table, v_table, v_key, v_key
+        'select exists(select 1 from public.%I target join jsonb_array_elements($1) incoming(value) on target.%I::text = incoming.value->>%L)',
+        v_table, v_key, v_key
       ) into v_exists using p_changes->v_table->'upsert';
       if v_exists then raise exception 'Immutable ledger'; end if;
     else
+      -- Generate sparse assignments from actual table columns. CASE on key presence
+      -- distinguishes omitted fields from explicit JSON null without losing data.
       select string_agg(
-        format('target.%I = case when source.value ? %L then incoming.%I else target.%I end', a.attname, a.attname, a.attname, a.attname),
-        ', ' order by a.attnum
-      )
-        into v_assignments
+        format(
+          'target.%I = case when incoming.value ? %L then (jsonb_populate_record(null::public.%I, incoming.value)).%I else target.%I end',
+          a.attname, a.attname, v_table, a.attname, a.attname
+        ), ', ' order by a.attnum
+      ) into v_assignments
       from pg_attribute a
-      where a.attrelid = format('public.%I', v_table)::regclass
+      where a.attrelid = format('public.%I',v_table)::regclass
         and a.attnum > 0 and not a.attisdropped
-        and a.attgenerated = '' and a.attidentity = ''
-        and a.attname <> v_key;
+        and a.attgenerated = '' and a.attidentity = '' and a.attname <> v_key;
+
       if v_assignments is not null then
         execute format(
-          'update public.%I target set %s from jsonb_array_elements($1) source(value) cross join lateral jsonb_populate_record(null::public.%I, source.value) incoming where target.%I = incoming.%I',
-          v_table, v_assignments, v_table, v_key, v_key
+          'update public.%I target set %s from jsonb_array_elements($1) incoming(value) where target.%I::text = incoming.value->>%L',
+          v_table, v_assignments, v_key, v_key
         ) using p_changes->v_table->'upsert';
       end if;
     end if;
 
-    -- Inserts retain per-row column lists so PostgreSQL defaults still apply
-    -- when a newly-created domain row intentionally omits optional fields.
-    -- The existence predicate is folded into INSERT; there is no separate
-    -- SELECT-EXISTS round trip for every row.
-    for v_row in
-      select value from jsonb_array_elements(coalesce(p_changes->v_table->'upsert','[]'::jsonb))
-    loop
-      select string_agg(format('%I', a.attname), ', ' order by a.attnum)
+    -- Inserts preserve PostgreSQL defaults by selecting only columns present
+    -- in each JSON object. NOT EXISTS avoids a separate SELECT-EXISTS statement.
+    for v_row in select value from jsonb_array_elements(p_changes->v_table->'upsert') loop
+      select string_agg(format('%I',a.attname), ', ' order by a.attnum)
         into v_columns
       from pg_attribute a
-      where a.attrelid = format('public.%I', v_table)::regclass
+      where a.attrelid = format('public.%I',v_table)::regclass
         and a.attnum > 0 and not a.attisdropped
-        and a.attgenerated = '' and (v_row ? a.attname);
+        and a.attgenerated = '' and v_row ? a.attname;
       if v_columns is null then raise exception 'No writable columns in %', v_table; end if;
 
       execute format(
@@ -108,7 +95,6 @@ begin
     end loop;
   end loop;
 
-  -- Keep the single-active-parent invariant across both temporal relationship tables.
   if exists (
     with links as (
       select equipment_id, 'ASSET'::text parent_kind, asset_id parent_id, id link_id from public.asset_equipment_mappings where valid_to is null
@@ -131,8 +117,3 @@ begin
   return (select version from aems_internal.revision where id);
 end;
 $$;
-
-revoke all on function public.aems_apply_changes(bigint,jsonb) from public, anon, authenticated;
-grant execute on function public.aems_apply_changes(bigint,jsonb) to service_role;
-notify pgrst, 'reload schema';
-commit;
