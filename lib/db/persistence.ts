@@ -401,6 +401,69 @@ export function supabasePersistenceDriver(): PersistenceDriver {
   };
 }
 
+/** Small, direct read paths for import lists and paginated row previews.
+ * They intentionally avoid hydrating the entire AEMS snapshot (which includes
+ * every raw Excel row) for each page navigation.
+ */
+function createImportReadClient(): SupabaseClient {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) throw new AemsError("INTERNAL_ERROR", "Koneksi database belum dikonfigurasi.", 503);
+  return createClient(url, key, {
+    auth: {persistSession: false, autoRefreshToken: false},
+    global: {
+      fetch: (input, init) => {
+        const timeoutSignal = AbortSignal.timeout(30_000);
+        const signal = init?.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
+        return fetch(input, {...init, signal});
+      },
+    },
+  });
+}
+
+export async function listImportBatchSummaries(userId: string, canViewAll: boolean): Promise<Row[]> {
+  const client = createImportReadClient();
+  let query = client.from("import_batches").select("*").order("started_at", {ascending: false});
+  if (!canViewAll) query = query.eq("uploaded_by", userId);
+  const {data, error} = await query;
+  if (error) {
+    console.error("[AEMS_IMPORT_READ_FAILURE]", {operation: "list_batches", code: error.code, message: error.message});
+    throw new AemsError("INTERNAL_ERROR", "Riwayat import gagal dimuat. Silakan coba kembali.", 503);
+  }
+  return (data || []).map(({rows: _rows, ...batch}) => batch as Row);
+}
+
+export async function getImportBatchRowsPage(
+  batchId: string,
+  offset: number,
+  limit: number,
+): Promise<{batch: Row | null; rows: Row[]; total: number}> {
+  const client = createImportReadClient();
+  const {data: batch, error: batchError} = await client
+    .from("import_batches")
+    .select("*")
+    .eq("id", batchId)
+    .maybeSingle();
+  if (batchError) {
+    console.error("[AEMS_IMPORT_READ_FAILURE]", {operation: "get_batch", code: batchError.code, message: batchError.message});
+    throw new AemsError("INTERNAL_ERROR", "Detail batch import gagal dimuat. Silakan coba kembali.", 503);
+  }
+  if (!batch) return {batch: null, rows: [], total: 0};
+
+  const {data: rows, count, error} = await client
+    .from("import_rows")
+    .select("id,batch_id,row_number,display_key,key_norm,validation_status,errors,match_status,action,diff,base_row_version,result_status,result_message", {count: "exact"})
+    .eq("batch_id", batchId)
+    .order("row_number", {ascending: true})
+    .range(offset, offset + limit - 1);
+  if (error) {
+    console.error("[AEMS_IMPORT_READ_FAILURE]", {operation: "get_rows_page", code: error.code, message: error.message, batchId});
+    throw new AemsError("INTERNAL_ERROR", "Baris batch import gagal dimuat. Silakan coba kembali.", 503);
+  }
+  const {rows: _rows, ...batchSummary} = batch as Record<string, unknown>;
+  return {batch: batchSummary, rows: (rows || []) as Row[], total: count || 0};
+}
+
 /** A response is successful only after its complete database transaction commits. */
 export async function runPersistedOperation<T extends Response>(driver: PersistenceDriver, operation: () => Promise<T>, verifiedProfile?: Profile): Promise<T> {
   const snapshot = await driver.read();
