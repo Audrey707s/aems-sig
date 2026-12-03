@@ -31,7 +31,8 @@ async function handlePOST(
       });
     }
     const committed = commitImportBatch(profile, id, idempotencyKey);
-    const {rows: _rows, ...batchSummary} = committed;
+    const batchSummary = {...committed};
+    delete batchSummary.rows;
     return NextResponse.json({ data: batchSummary });
   } catch (err) {
     const formatted = formatErrorResponse(err);
