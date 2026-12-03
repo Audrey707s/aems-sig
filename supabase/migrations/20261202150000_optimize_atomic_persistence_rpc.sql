@@ -60,7 +60,7 @@ begin
       -- distinguishes omitted fields from explicit JSON null without losing data.
       select string_agg(
         format(
-          'target.%I = case when incoming.value ? %L then parsed.%I else target.%I end',
+          '%I = case when incoming.value ? %L then parsed.%I else target.%I end',
           a.attname, a.attname, a.attname, a.attname
         ), ', ' order by a.attnum
       ) into v_assignments
