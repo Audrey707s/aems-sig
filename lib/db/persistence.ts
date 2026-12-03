@@ -22,6 +22,36 @@ export interface PersistenceDriver {
 }
 const keyFor = (table: TableName) => table === "app_settings" ? "key" : table === "equipment_active_parent" ? "equipment_id" : "id";
 
+// Display fallbacks must not become persisted changes when their database snapshot was null.
+function withDisplayFallback<T extends Row>(row: T, key: string, value: unknown): T {
+  if (row[key] == null && value != null) {
+    const fallback = value;
+    Object.defineProperty(row, key, {
+      configurable: true,
+      enumerable: false,
+      get() { return fallback; },
+      set(next: unknown) {
+        Object.defineProperty(this, key, {
+          value: next,
+          writable: true,
+          configurable: true,
+          enumerable: true,
+        });
+      },
+    });
+  }
+  return row;
+}
+
+function stableSerialize(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableSerialize).join(",")}]`;
+  if (value && typeof value === "object") {
+    const object = value as Record<string, unknown>;
+    return `{${Object.keys(object).sort().map(key => `${JSON.stringify(key)}:${stableSerialize(object[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "undefined";
+}
+
 /** Reconstruct domain relationships from normalized tables, without any seed fallback. */
 export function hydrateDatabase(tables: DatabaseRows): AemsDatabaseState {
   for (const table of PERSISTED_TABLES) {
@@ -40,19 +70,23 @@ export function hydrateDatabase(tables: DatabaseRows): AemsDatabaseState {
   if (!settings.hierarchy || !settings.normalization || !settings.imports || !settings.security) {
     throw new AemsError("INTERNAL_ERROR", "Pengaturan database belum lengkap.", 503);
   }
-  const requests: Row[] = tables.mapping_change_requests.map(r => ({...r,
-    requester_name: r.requester_name ?? person(r.requested_by)?.full_name ?? "Pengguna",
-    requester_role: r.requester_role ?? person(r.requested_by)?.role,
-    reviewer_name: r.reviewer_name ?? person(r.reviewed_by)?.full_name ?? null,
-    items: tables.mapping_change_items.filter(i => i.change_request_id === r.id).map(i => ({...i,
-      equipment_no: i.equipment_no ?? equipment.find(e => e.id === i.equipment_id)?.equipment_no,
-      equipment_name: i.equipment_name ?? equipment.find(e => e.id === i.equipment_id)?.name,
-      from_parent_no: i.from_parent_no ?? parentNo(i.from_parent_kind, i.from_parent_id),
-      to_parent_no: i.to_parent_no ?? parentNo(i.to_parent_kind, i.to_parent_id),
-      from_root_asset_no: i.from_root_asset_no ?? assetNo(i.from_root_asset_id),
-      to_root_asset_no: i.to_root_asset_no ?? assetNo(i.to_root_asset_id),
-    })),
-  }));
+  const requests: Row[] = tables.mapping_change_requests.map(r => {
+    const request = {...r};
+    withDisplayFallback(request, "requester_name", person(r.requested_by)?.full_name ?? "Pengguna");
+    withDisplayFallback(request, "requester_role", person(r.requested_by)?.role);
+    withDisplayFallback(request, "reviewer_name", person(r.reviewed_by)?.full_name ?? null);
+    request.items = tables.mapping_change_items.filter(i => i.change_request_id === r.id).map(i => {
+      const item = {...i};
+      withDisplayFallback(item, "equipment_no", equipment.find(e => e.id === i.equipment_id)?.equipment_no);
+      withDisplayFallback(item, "equipment_name", equipment.find(e => e.id === i.equipment_id)?.name);
+      withDisplayFallback(item, "from_parent_no", parentNo(i.from_parent_kind, i.from_parent_id));
+      withDisplayFallback(item, "to_parent_no", parentNo(i.to_parent_kind, i.to_parent_id));
+      withDisplayFallback(item, "from_root_asset_no", assetNo(i.from_root_asset_id));
+      withDisplayFallback(item, "to_root_asset_no", assetNo(i.to_root_asset_id));
+      return item;
+    });
+    return request;
+  });
   return {
     profiles: profiles as unknown as AemsDatabaseState["profiles"],
     asset_categories: tables.asset_categories,
@@ -64,30 +98,42 @@ export function hydrateDatabase(tables: DatabaseRows): AemsDatabaseState {
     equipment_active_parent: tables.equipment_active_parent,
     equipment_spec_items: tables.equipment_spec_items,
     mapping_change_requests: requests,
-    mapping_history: tables.mapping_history.map(h => ({...h,
-      equipment_no: h.equipment_no ?? equipment.find(e => e.id === h.equipment_id)?.equipment_no,
-      equipment_name: h.equipment_name ?? equipment.find(e => e.id === h.equipment_id)?.name,
-      request_code: h.request_code ?? requests.find(r => r.id === h.change_request_id)?.request_code ?? null,
-      from_parent_no: h.from_parent_no ?? parentNo(h.from_parent_kind, h.from_parent_id),
-      to_parent_no: h.to_parent_no ?? parentNo(h.to_parent_kind, h.to_parent_id),
-      from_asset_no: h.from_asset_no ?? assetNo(h.from_asset_id),
-      to_asset_no: h.to_asset_no ?? assetNo(h.to_asset_id),
-      actor_name: h.actor_name ?? person(h.actor_id)?.full_name ?? "Pengguna",
-      approver_name: h.approver_name ?? person(h.approved_by)?.full_name ?? null,
-    })),
-    import_batches: tables.import_batches.map(b => ({...b,
-      uploader_name: b.uploader_name ?? person(b.uploaded_by)?.full_name ?? "Pengguna",
-      uploader_role: b.uploader_role ?? person(b.uploaded_by)?.role,
-      rows: tables.import_rows.filter(r => r.batch_id === b.id).map(r => ({...r, display_key: r.display_key ?? r.key_norm ?? ""})),
-    })),
-    audit_logs: tables.audit_logs.map(a => ({...a,
-      actor_name: a.actor_name ?? person(a.actor_id)?.full_name ?? "Sistem",
-      entity_code: a.entity_code ?? (a.entity_type === "ASSET" ? assetNo(a.entity_id) : equipment.find(e => e.id === a.entity_id)?.equipment_no) ?? null,
-    })),
-    reconciliation_findings: tables.reconciliation_findings.map(f => ({...f,
-      entity_name: f.entity_name ?? (f.entity_type === "ASSET" ? assets.find(a => a.id === f.entity_id)?.name : equipment.find(e => e.id === f.entity_id)?.name) ?? f.entity_code,
-      resolver_name: f.resolver_name ?? person(f.resolved_by)?.full_name ?? null,
-    })),
+    mapping_history: tables.mapping_history.map(h => {
+      const row = {...h};
+      withDisplayFallback(row, "equipment_no", equipment.find(e => e.id === h.equipment_id)?.equipment_no);
+      withDisplayFallback(row, "equipment_name", equipment.find(e => e.id === h.equipment_id)?.name);
+      withDisplayFallback(row, "request_code", requests.find(r => r.id === h.change_request_id)?.request_code ?? null);
+      withDisplayFallback(row, "from_parent_no", parentNo(h.from_parent_kind, h.from_parent_id));
+      withDisplayFallback(row, "to_parent_no", parentNo(h.to_parent_kind, h.to_parent_id));
+      withDisplayFallback(row, "from_asset_no", assetNo(h.from_asset_id));
+      withDisplayFallback(row, "to_asset_no", assetNo(h.to_asset_id));
+      withDisplayFallback(row, "actor_name", person(h.actor_id)?.full_name ?? "Pengguna");
+      withDisplayFallback(row, "approver_name", person(h.approved_by)?.full_name ?? null);
+      return row;
+    }),
+    import_batches: tables.import_batches.map(b => {
+      const row = {...b};
+      withDisplayFallback(row, "uploader_name", person(b.uploaded_by)?.full_name ?? "Pengguna");
+      withDisplayFallback(row, "uploader_role", person(b.uploaded_by)?.role);
+      row.rows = tables.import_rows.filter(r => r.batch_id === b.id).map(r => {
+        const importRow = {...r};
+        withDisplayFallback(importRow, "display_key", r.key_norm ?? "");
+        return importRow;
+      });
+      return row;
+    }),
+    audit_logs: tables.audit_logs.map(a => {
+      const row = {...a};
+      withDisplayFallback(row, "actor_name", person(a.actor_id)?.full_name ?? "Sistem");
+      withDisplayFallback(row, "entity_code", (a.entity_type === "ASSET" ? assetNo(a.entity_id) : equipment.find(e => e.id === a.entity_id)?.equipment_no) ?? null);
+      return row;
+    }),
+    reconciliation_findings: tables.reconciliation_findings.map(f => {
+      const row = {...f};
+      withDisplayFallback(row, "entity_name", (f.entity_type === "ASSET" ? assets.find(a => a.id === f.entity_id)?.name : equipment.find(e => e.id === f.entity_id)?.name) ?? f.entity_code);
+      withDisplayFallback(row, "resolver_name", person(f.resolved_by)?.full_name ?? null);
+      return row;
+    }),
     app_settings: settings,
   } as unknown as AemsDatabaseState;
 }
@@ -109,9 +155,9 @@ export function databaseDiff(before: DatabaseRows, after: DatabaseRows): Databas
   const changes: DatabaseChanges = {};
   for (const table of PERSISTED_TABLES) {
     const key = keyFor(table);
-    const old = new Map(before[table].map(r => [String(r[key]), JSON.stringify(r)]));
+    const old = new Map(before[table].map(r => [String(r[key]), stableSerialize(r)]));
     const current = new Set(after[table].map(r => String(r[key])));
-    const upsert = after[table].filter(r => old.get(String(r[key])) !== JSON.stringify(r));
+    const upsert = after[table].filter(r => old.get(String(r[key])) !== stableSerialize(r));
     const remove = before[table].filter(r => !current.has(String(r[key]))).map(r => String(r[key]));
     if (remove.length && table !== "equipment_active_parent") throw new AemsError("FORBIDDEN", "Data dan riwayat tidak boleh dihapus permanen.", 403);
     if (upsert.length || remove.length) changes[table] = {upsert, remove};
@@ -124,17 +170,109 @@ export function supabasePersistenceDriver(): PersistenceDriver {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw new AemsError("INTERNAL_ERROR", "Koneksi database belum dikonfigurasi.", 503);
   // The server-only credential is never sent to a browser or returned by an API.
-  const client: SupabaseClient = createClient(url, key, {auth: {persistSession: false, autoRefreshToken: false}});
+  // Bound each PostgREST request so a stalled RPC cannot hold a Vercel function open.
+  const requestTimeoutMs = 120_000;
+  const client: SupabaseClient = createClient(url, key, {
+    auth: {persistSession: false, autoRefreshToken: false},
+    global: {
+      fetch: (input, init) => {
+        const timeoutSignal = AbortSignal.timeout(requestTimeoutMs);
+        const signal = init?.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
+        return fetch(input, {...init, signal});
+      },
+    },
+  });
+
+  const describeDatabaseError = (error: unknown) => {
+    if (error && typeof error === "object") {
+      const value = error as Record<string, unknown>;
+      return {
+        name: typeof value.name === "string" ? value.name : (value.cause && typeof value.cause === "object" && "name" in value.cause && typeof value.cause.name === "string" ? value.cause.name : undefined),
+        code: typeof value.code === "string" ? value.code : undefined,
+        message: typeof value.message === "string" ? value.message : (value.cause && typeof value.cause === "object" && "message" in value.cause && typeof value.cause.message === "string" ? value.cause.message : String(error)),
+        details: typeof value.details === "string" ? value.details : undefined,
+        hint: typeof value.hint === "string" ? value.hint : undefined,
+        status: typeof value.status === "number" ? value.status : undefined,
+      };
+    }
+    return {message: String(error)};
+  };
+
+  const reportDatabaseFailure = (operation: "read" | "commit", error: unknown, context?: Record<string, unknown>) => {
+    const diagnostic = describeDatabaseError(error);
+    // Keep the original Supabase/PostgREST message in server logs, never expose
+    // service credentials, request payloads, or raw database details to clients.
+    console.error("[AEMS_DATABASE_FAILURE]", {
+      operation,
+      ...diagnostic,
+      ...context,
+      occurredAt: new Date().toISOString(),
+    });
+    const timedOut = diagnostic.code === "57014" || diagnostic.name === "AbortError" || diagnostic.name === "TimeoutError" ||
+      /timed? ?out|aborted/i.test(diagnostic.message);
+    return new AemsError(
+      timedOut ? "DATABASE_TIMEOUT" : "INTERNAL_ERROR",
+      timedOut
+        ? "Waktu tunggu database terlampaui. Silakan coba kembali."
+        : operation === "read"
+          ? "Database tidak dapat dibaca. Silakan coba kembali."
+          : "Perubahan tidak tersimpan. Silakan coba kembali.",
+      timedOut ? 504 : 503,
+    );
+  };
+
   return {
     async read() {
-      const {data, error} = await client.rpc("aems_read_state");
-      if (error || !data || !Number.isSafeInteger(data.revision)) throw new AemsError("INTERNAL_ERROR", "Database tidak dapat dibaca. Silakan coba kembali.", 503);
-      return data as DatabaseSnapshot;
+      try {
+        const {data, error} = await client.rpc("aems_read_state");
+        if (error) throw reportDatabaseFailure("read", error);
+        if (!data || !Number.isSafeInteger(data.revision)) {
+          throw reportDatabaseFailure("read", new Error("aems_read_state returned an invalid snapshot"));
+        }
+        return data as DatabaseSnapshot;
+      } catch (error) {
+        if (error instanceof AemsError) throw error;
+        throw reportDatabaseFailure("read", error);
+      }
     },
     async commit(revision, changes) {
-      const {error} = await client.rpc("aems_apply_changes", {p_revision: revision, p_changes: changes});
-      if (error?.code === "40001") throw new AemsError("VERSION_CONFLICT", "Data telah berubah oleh pengguna lain. Muat ulang sebelum menyimpan kembali.", 409);
-      if (error) throw new AemsError("INTERNAL_ERROR", "Perubahan tidak tersimpan. Silakan coba kembali.", 503);
+      try {
+        const {error} = await client.rpc("aems_apply_changes", {p_revision: revision, p_changes: changes});
+        if (error?.code === "40001") throw new AemsError("VERSION_CONFLICT", "Data telah berubah oleh pengguna lain. Muat ulang sebelum menyimpan kembali.", 409);
+        if (error) {
+          const payloadBytes = new TextEncoder().encode(JSON.stringify(changes)).byteLength;
+          const failure = reportDatabaseFailure("commit", error, {
+            revision,
+            payloadBytes,
+            changedTables: Object.keys(changes),
+            changedRowCounts: Object.fromEntries(Object.entries(changes).map(([table, value]) => [table, (value?.upsert.length ?? 0) + (value?.remove.length ?? 0)])),
+          });
+          // A network timeout can hide a successful COMMIT response. Verify the
+          // exact intended rows before reporting failure or allowing a retry.
+          try {
+            const {data: latest, error: readError} = await client.rpc("aems_read_state");
+            if (!readError && latest?.tables && Number.isSafeInteger(latest.revision)) {
+              const persisted = flattenDatabase(hydrateDatabase(latest.tables as DatabaseRows));
+              const applied = Object.entries(changes).every(([tableName, change]) => {
+                const table = tableName as TableName;
+                const key = keyFor(table);
+                const rows = persisted[table];
+                return (change?.upsert ?? []).every(row => {
+                  const actual = rows.find(candidate => String(candidate[key]) === String(row[key]));
+                  return !!actual && stableSerialize(actual) === stableSerialize(row);
+                }) && (change?.remove ?? []).every(id => !rows.some(row => String(row[key]) === String(id)));
+              });
+              if (applied) return;
+            }
+          } catch {
+            // Preserve the original commit failure when verification is unavailable.
+          }
+          throw failure;
+        }
+      } catch (error) {
+        if (error instanceof AemsError) throw error;
+        throw reportDatabaseFailure("commit", error, {revision, changedTables: Object.keys(changes)});
+      }
     },
   };
 }
