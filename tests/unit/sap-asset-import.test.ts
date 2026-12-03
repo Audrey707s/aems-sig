@@ -170,6 +170,37 @@ describe("SAP FI-AA asset import header detection", () => {
      });
   });
 
+  it("validates and commits a 16,158-row SAP asset batch without quadratic lookups", () => {
+    const state = getAemsState();
+    const accounting = state.profiles.find((profile) => profile.role === "ACCOUNTING" && profile.is_active)!;
+    const rowCount = 16158;
+    const rawRows = Array.from({length: rowCount}, (_, index) => ({
+      company_code: "2000",
+      sap_asset_no: `STRESS-${String(index + 1).padStart(6, "0")}`,
+      sap_sub_no: "0",
+      name: `Stress asset ${index + 1}`,
+    }));
+
+    const batch = createAndValidateImportBatch(accounting, {
+      import_type: "ASSET_MASTER",
+      file_name: "sap-16158-row-stress.xlsx",
+      file_sha256: crypto.randomUUID(),
+      raw_rows: rawRows,
+      commit_mode: "ATOMIC",
+      default_action: "SKIP",
+    });
+
+    expect(batch.total_count).toBe(rowCount);
+    expect(batch.invalid_count).toBe(0);
+    expect(batch.rows).toHaveLength(rowCount);
+
+    const committed = commitImportBatch(accounting, batch.id);
+    expect(committed.status).toBe("COMPLETED");
+    expect(committed.inserted_count).toBe(rowCount);
+    expect(state.assets.filter((asset) => asset.source_batch_id === batch.id)).toHaveLength(rowCount);
+    expect(state.audit_logs.filter((entry) => entry.import_batch_id === batch.id)).toHaveLength(rowCount + 1);
+  });
+
   it("automatically maps previously imported category labels when the matching master category is created", () => {
     const state = getAemsState();
     const accounting = state.profiles.find((profile) => profile.role === "ACCOUNTING" && profile.is_active)!;
