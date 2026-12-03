@@ -114,7 +114,8 @@ begin
   if p_changes ? 'audit_logs' then
     perform setval(pg_get_serial_sequence('public.audit_logs','id'), greatest(coalesce((select max(id) from public.audit_logs),1),1), true);
   end if;
-  return (select version from aems_internal.revision where id);
+  update aems_internal.revision set version = version + 1 where id returning version into v_current;
+  return v_current;
 end;
 $$;
 revoke all on function public.aems_apply_changes(bigint,jsonb) from public, anon, authenticated;
