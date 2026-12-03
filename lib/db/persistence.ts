@@ -270,41 +270,102 @@ export function supabasePersistenceDriver(): PersistenceDriver {
       }
     },
     async commit(revision, changes) {
-      let commitError: unknown;
-      try {
-        const {error} = await client.rpc("aems_apply_changes", {p_revision: revision, p_changes: changes});
-        if (!error) return;
-        if (error.code === "40001") {
-          throw new AemsError("VERSION_CONFLICT", "Data telah berubah oleh pengguna lain. Muat ulang sebelum menyimpan kembali.", 409);
+      const applyChangeSet = async (expectedRevision: number, changeSet: DatabaseChanges) => {
+        let commitError: unknown;
+        try {
+          const {data, error} = await client.rpc("aems_apply_changes", {p_revision: expectedRevision, p_changes: changeSet});
+          if (!error) return Number.isSafeInteger(data) ? Number(data) : expectedRevision;
+          if (error.code === "40001") {
+            throw new AemsError("VERSION_CONFLICT", "Data telah berubah oleh pengguna lain. Muat ulang sebelum menyimpan kembali.", 409);
+          }
+          commitError = error;
+        } catch (error) {
+          if (error instanceof AemsError) throw error;
+          commitError = error;
         }
-        commitError = error;
+
+        const payloadBytes = new TextEncoder().encode(JSON.stringify(changeSet)).byteLength;
+        const failure = reportDatabaseFailure("commit", commitError, {
+          revision: expectedRevision,
+          payloadBytes,
+          changedTables: Object.keys(changeSet),
+          changedRowCounts: Object.fromEntries(Object.entries(changeSet).map(([table, value]) => [table, (value?.upsert.length ?? 0) + (value?.remove.length ?? 0)])),
+        });
+        try {
+          const {data: latest, error: readError} = await client.rpc("aems_read_state");
+          if (!readError && latest?.tables && Number.isSafeInteger(latest.revision)) {
+            const persisted = flattenDatabase(hydrateDatabase(latest.tables as DatabaseRows));
+            if (changesMatchPersistedState(changeSet, persisted)) return Number(latest.revision);
+          }
+        } catch {
+          // Preserve the original commit failure when verification is unavailable.
+        }
+        throw failure;
+      };
+
+      const stagedRows = changes.import_rows?.upsert ?? [];
+      const nonRowTables = Object.keys(changes).filter(table => table !== "import_rows");
+      const isStagingOnly =
+        stagedRows.length > 500 &&
+        (changes.import_rows?.remove.length ?? 0) === 0 &&
+        nonRowTables.every(table => ["import_batches", "audit_logs"].includes(table)) &&
+        (changes.assets?.upsert.length ?? 0) === 0 &&
+        (changes.equipment?.upsert.length ?? 0) === 0;
+      if (!isStagingOnly) {
+        await applyChangeSet(revision, changes);
+        return;
+      }
+
+      const batchIds = new Set(stagedRows.map(row => String(row.batch_id)));
+      if (batchIds.size !== 1 || batchIds.has("undefined")) {
+        throw new AemsError("INTERNAL_ERROR", "Batch staging tidak konsisten; data tidak disimpan.", 500);
+      }
+      const batchId = [...batchIds][0];
+      let nextRevision = revision;
+      const originalBatchChanges = changes.import_batches;
+      const stagedBatchChanges = originalBatchChanges && {
+        ...originalBatchChanges,
+        upsert: originalBatchChanges.upsert.map(row =>
+          String(row.id) === batchId ? {...row, status: "PARSING"} : row
+        ),
+      };
+      const initialChanges: DatabaseChanges = {...changes, import_rows: undefined};
+      if (stagedBatchChanges) initialChanges.import_batches = stagedBatchChanges;
+      try {
+        if (Object.keys(initialChanges).some(key => key !== "import_rows" && !!initialChanges[key as TableName])) {
+          nextRevision = await applyChangeSet(nextRevision, initialChanges);
+        }
+        const chunkSize = 400;
+        for (let offset = 0; offset < stagedRows.length; offset += chunkSize) {
+          const chunk: DatabaseChanges = {
+            import_rows: {upsert: stagedRows.slice(offset, offset + chunkSize), remove: []},
+          };
+          nextRevision = await applyChangeSet(nextRevision, chunk);
+        }
+        if (originalBatchChanges) {
+          const finalBatch = originalBatchChanges.upsert.find(row => String(row.id) === batchId);
+          if (finalBatch) {
+            nextRevision = await applyChangeSet(nextRevision, {
+              import_batches: {upsert: [{id: batchId, status: finalBatch.status}], remove: []},
+            });
+          }
+        }
       } catch (error) {
-        if (error instanceof AemsError) throw error;
-        // Fetch/network exceptions (including Cloudflare 520/5xx responses)
-        // are ambiguous: the database may have committed before the response failed.
-        commitError = error;
-      }
-
-      const payloadBytes = new TextEncoder().encode(JSON.stringify(changes)).byteLength;
-      const failure = reportDatabaseFailure("commit", commitError, {
-        revision,
-        payloadBytes,
-        changedTables: Object.keys(changes),
-        changedRowCounts: Object.fromEntries(Object.entries(changes).map(([table, value]) => [table, (value?.upsert.length ?? 0) + (value?.remove.length ?? 0)])),
-      });
-
-      // Verify after BOTH PostgREST errors and thrown transport exceptions.
-      // Never blindly repeat a commit whose response may have been lost.
-      try {
-        const {data: latest, error: readError} = await client.rpc("aems_read_state");
-        if (!readError && latest?.tables && Number.isSafeInteger(latest.revision)) {
-          const persisted = flattenDatabase(hydrateDatabase(latest.tables as DatabaseRows));
-          if (changesMatchPersistedState(changes, persisted)) return;
+        // Staging is intentionally resumable only by a fresh upload; never expose
+        // a partially persisted batch as READY. Best-effort mark it FAILED.
+        try {
+          const {data: latest} = await client.rpc("aems_read_state");
+          if (Number.isSafeInteger(latest?.revision)) {
+            await client.rpc("aems_apply_changes", {
+              p_revision: Number(latest.revision),
+              p_changes: {import_batches: {upsert: [{id: batchId, status: "FAILED", finished_at: new Date().toISOString()}], remove: []}},
+            });
+          }
+        } catch {
+          // Keep the original failure; a batch left PARSING remains non-committable.
         }
-      } catch {
-        // Preserve the original commit failure when verification is unavailable.
+        throw error;
       }
-      throw failure;
     },
   };
 }
