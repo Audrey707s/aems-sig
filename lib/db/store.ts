@@ -473,6 +473,8 @@ export function createAsset(
     source_batch_id?: string | null;
     /** Internal import fast-path index; avoids rescanning the full asset table per row. */
     _assetIndex?: Map<string, Asset>;
+    /** Import batches append in O(1); normal UI-created assets retain newest-first ordering. */
+    _appendToEnd?: boolean;
   },
 ): Asset {
   if (!hasPermission(actor, "asset:write")) {
@@ -557,7 +559,8 @@ export function createAsset(
     delete_reason: null,
   };
 
-  state.assets.unshift(newAsset);
+  if (input._appendToEnd) state.assets.push(newAsset);
+  else state.assets.unshift(newAsset);
   input._assetIndex?.set(compositeKey, newAsset);
   appendAuditLog(
     state,
@@ -601,6 +604,7 @@ export function updateAsset(
   actor: Profile,
   assetId: string,
   input: Partial<Asset> & { row_version: number; change_reason?: string },
+  knownAsset?: Asset,
 ): Asset {
   if (!hasPermission(actor, "asset:write")) {
     throw new AemsError(
@@ -611,9 +615,9 @@ export function updateAsset(
   }
 
   const state = getAemsState();
-  const asset = state.assets.find(
-    (a) => a.id === assetId && a.deleted_at === null,
-  );
+  const asset = knownAsset?.id === assetId && knownAsset.deleted_at === null
+    ? knownAsset
+    : state.assets.find((a) => a.id === assetId && a.deleted_at === null);
   if (!asset) {
     throw new AemsError("NOT_FOUND", "Data aset tidak ditemukan.", 404);
   }
@@ -3268,6 +3272,7 @@ export function commitImportBatch(
             source_type: "EXCEL",
             source_batch_id: batch.id,
             _assetIndex: assetsByCompositeKey,
+            _appendToEnd: true,
           });
           row.result_status = "INSERTED";
           row.result_message = "Berhasil ditambahkan";
@@ -3322,7 +3327,7 @@ export function commitImportBatch(
           )
             patch.acquisition_value = Number(m.acquisition_value);
 
-          updateAsset(actor, existing.id, patch);
+          updateAsset(actor, existing.id, patch, existing);
           row.result_status = "REPLACED";
           row.result_message = "Berhasil diperbarui (Replace)";
           replacedCount++;
