@@ -1,4 +1,4 @@
-import { withAemsPersistence } from "@/lib/db/persistence";
+import { listImportBatchSummaries, withAemsPersistence } from "@/lib/db/persistence";
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { getCurrentProfile } from "@/lib/auth/session";
@@ -11,15 +11,8 @@ import { hasPermission } from "@/lib/permissions/rbac";
 async function handleGET() {
   try {
     const profile = await getCurrentProfile();
-    const state = getAemsState();
     const canViewAll = hasPermission(profile, "import:view_all");
-
-    const batches = state.import_batches
-      .filter((b) => canViewAll || b.uploaded_by === profile.id)
-      .map((b) => ({
-        ...b,
-        rows: undefined, // keep summary lightweight
-      }));
+    const batches = await listImportBatchSummaries(profile.id, canViewAll);
 
     return NextResponse.json({ data: batches });
   } catch (err) {
@@ -142,6 +135,6 @@ async function handlePOST(req: NextRequest) {
   }
 }
 
-export const GET = withAemsPersistence(handleGET);
+export const GET = handleGET;
 
 export const POST = withAemsPersistence(handlePOST);
