@@ -16,14 +16,13 @@ async function handlePOST(
     const body = await req.json().catch(() => ({}));
     const batch = getAemsState().import_batches.find(item => item.id === id);
     if (batch && (body.decisions?.length || body.commit_mode || body.default_duplicate_action)) {
-      const rowDecisions = Object.fromEntries(
-        (Array.isArray(body.decisions) ? body.decisions : [])
-          .map((decision: {row_number?: number; action?: "SKIP" | "REPLACE"}) => {
-            const row = batch.rows?.find(item => item.row_number === decision.row_number);
-            return row && decision.action ? [row.id, decision.action] : null;
-          })
-          .filter((entry): entry is [string, "SKIP" | "REPLACE"] => entry !== null),
-      );
+      const rowDecisions: Record<string, "SKIP" | "REPLACE"> = {};
+      for (const decision of (Array.isArray(body.decisions) ? body.decisions : []) as Array<{row_number?: number; action?: "SKIP" | "REPLACE"}>) {
+        const row = batch.rows?.find(item => item.row_number === decision.row_number);
+        if (row && (decision.action === "SKIP" || decision.action === "REPLACE")) {
+          rowDecisions[row.id] = decision.action;
+        }
+      }
       updateImportBatchDecisions(profile, id, {
         global_duplicate_action: body.default_duplicate_action,
         row_decisions: rowDecisions,
