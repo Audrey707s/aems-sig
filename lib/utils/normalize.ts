@@ -50,6 +50,19 @@ export function normalizeLocationPath(raw: string): string {
     .join("-");
 }
 
+/**
+ * Compares ERP category labels independent of punctuation and the Indonesian
+ * conjunction "dan" versus an ampersand in the AEMS master category name.
+ */
+export function normalizeCategoryLabel(raw: string): string {
+  return String(raw ?? "")
+    .normalize("NFKD")
+    .replace(/[\\u0300-\\u036f]/g, "")
+    .toUpperCase()
+    .replace(/\\bDAN\\b/g, "")
+    .replace(/[^A-Z0-9]/g, "");
+}
+
 /** Treat empty cells and the common SAP placeholder "0" as no location. */
 export function isEmptyLocationPlaceholder(raw: unknown): boolean {
   if (raw === null || raw === undefined) return true;
