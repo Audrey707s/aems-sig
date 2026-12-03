@@ -32,6 +32,7 @@ import {
   buildAssetCompositeKey,
   buildEquipmentCompositeKey,
   isEmptyLocationPlaceholder,
+  normalizeCategoryLabel,
   normalizeKey,
   normalizeLocationPath,
 } from "@/lib/utils/normalize";
@@ -2367,7 +2368,9 @@ export function createAndValidateImportBatch(
       }
       // Keep source labels and additional SAP fields for traceability while
       // resolving known category labels to the AEMS category master when possible.
-      addImportedAttribute("category_label", "sap_category_label");
+      if (!isEmptyLocationPlaceholder(mapped.category_label)) {
+        addImportedAttribute("category_label", "sap_category_label");
+      }
       addImportedAttribute("cost_center_description", "sap_cost_center_description");
       // Direct-key rows (used by API clients/tests) are already normalized
       // and must not be re-imported as arbitrary source columns. Preserve only
@@ -2444,11 +2447,12 @@ export function createAndValidateImportBatch(
       // Resolve the SAP category label against active AEMS categories. An
       // unknown label is retained as metadata and remains eligible for later
       // automatic mapping when an Admin creates the matching master category.
-      if (mapped.category_label) {
-        const categoryLabel = normalizeKey(String(mapped.category_label));
+      if (!isEmptyLocationPlaceholder(mapped.category_label)) {
+        const categoryLabel = normalizeCategoryLabel(String(mapped.category_label));
+        const categoryCode = normalizeKey(String(mapped.category_label));
         const category = state.asset_categories.find(
           (item) => item.is_active &&
-            (normalizeKey(item.name) === categoryLabel || normalizeKey(item.code) === categoryLabel),
+            (normalizeCategoryLabel(item.name) === categoryLabel || normalizeKey(item.code) === categoryCode),
         );
         if (category) mapped.asset_category_id = category.id;
       }
