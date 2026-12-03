@@ -60,8 +60,8 @@ begin
       -- distinguishes omitted fields from explicit JSON null without losing data.
       select string_agg(
         format(
-          'target.%I = case when incoming.value ? %L then (jsonb_populate_record(null::public.%I, incoming.value)).%I else target.%I end',
-          a.attname, a.attname, v_table, a.attname, a.attname
+          'target.%I = case when incoming.value ? %L then parsed.%I else target.%I end',
+          a.attname, a.attname, a.attname, a.attname
         ), ', ' order by a.attnum
       ) into v_assignments
       from pg_attribute a
@@ -71,8 +71,8 @@ begin
 
       if v_assignments is not null then
         execute format(
-          'update public.%I target set %s from jsonb_array_elements($1) incoming(value) where target.%I::text = incoming.value->>%L',
-          v_table, v_assignments, v_key, v_key
+          'update public.%I target set %s from jsonb_array_elements($1) incoming(value) cross join lateral jsonb_populate_record(null::public.%I, incoming.value) parsed where target.%I::text = incoming.value->>%L',
+          v_table, v_assignments, v_table, v_key, v_key
         ) using p_changes->v_table->'upsert';
       end if;
     end if;
