@@ -433,6 +433,20 @@ export async function listImportBatchSummaries(userId: string, canViewAll: boole
   return (data || []).map(({rows: _rows, ...batch}) => batch as Row);
 }
 
+export async function getImportBatchRowsForMutation(batchId: string): Promise<Row[]> {
+  const client = createImportReadClient();
+  const {data, error} = await client
+    .from("import_rows")
+    .select("*")
+    .eq("batch_id", batchId)
+    .order("row_number", {ascending: true});
+  if (error) {
+    console.error("[AEMS_IMPORT_READ_FAILURE]", {operation: "load_batch_for_mutation", code: error.code, message: error.message, batchId});
+    throw new AemsError("INTERNAL_ERROR", "Data baris batch gagal dimuat. Silakan coba kembali.", 503);
+  }
+  return (data || []) as Row[];
+}
+
 export async function getImportBatchRowsPage(
   batchId: string,
   offset: number,
@@ -465,8 +479,20 @@ export async function getImportBatchRowsPage(
 }
 
 /** A response is successful only after its complete database transaction commits. */
-export async function runPersistedOperation<T extends Response>(driver: PersistenceDriver, operation: () => Promise<T>, verifiedProfile?: Profile): Promise<T> {
+export async function runPersistedOperation<T extends Response>(
+  driver: PersistenceDriver,
+  operation: () => Promise<T>,
+  verifiedProfile?: Profile,
+  options?: {importBatchId?: string},
+): Promise<T> {
   const snapshot = await driver.read();
+  if (options?.importBatchId) {
+    const batchRows = await getImportBatchRowsForMutation(options.importBatchId);
+    snapshot.tables.import_rows = [
+      ...snapshot.tables.import_rows.filter(row => String(row.batch_id) !== options.importBatchId),
+      ...batchRows,
+    ];
+  }
   const state = hydrateDatabase(snapshot.tables);
   const before = structuredClone(flattenDatabase(state));
   const profile = verifiedProfile ? state.profiles.find(p => p.id === verifiedProfile.id) : undefined;
@@ -480,6 +506,31 @@ export async function runPersistedOperation<T extends Response>(driver: Persiste
     response.headers.set("Cache-Control", "private, no-store");
     return response;
   });
+}
+
+export function withAemsImportBatchPersistence<Args extends unknown[]>(handler: (...args: Args) => Promise<Response>) {
+  return async (...args: Args): Promise<Response> => {
+    if (process.env.AEMS_STORAGE_MODE !== "supabase") {
+      if (process.env.VERCEL_ENV === "production") return Response.json({error: {code: "INTERNAL_ERROR", message: "Penyimpanan database belum dikonfigurasi."}}, {status: 503});
+      return handler(...args);
+    }
+    try {
+      const profile = await getCurrentProfile();
+      const context = args[1] as {params?: Promise<{id?: string}>} | undefined;
+      const params = await context?.params;
+      const importBatchId = params?.id;
+      if (!importBatchId) throw new AemsError("VALIDATION", "ID batch import tidak valid.", 400);
+      return await runPersistedOperation(
+        supabasePersistenceDriver(),
+        () => handler(...args),
+        profile,
+        {importBatchId},
+      );
+    } catch (error) {
+      const formatted = formatErrorResponse(error);
+      return Response.json(formatted.body, {status: formatted.status, headers: {"Cache-Control": "private, no-store"}});
+    }
+  };
 }
 
 export function withAemsPersistence<Args extends unknown[]>(handler: (...args: Args) => Promise<Response>) {
