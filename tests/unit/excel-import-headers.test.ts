@@ -16,8 +16,8 @@ describe("Excel import header handling", () => {
     expect(parsed.rows[0]["Katogori"]).toBe("Mesin");
   });
 
-  it("prefers the correctly spelled Kategori column when both variants exist", () => {
+  it("prefers the SAP category field that matches the AEMS category master", () => {
     const map = detectAssetSapColumnMap(["Katogori", "Kategori"]);
-    expect(map.category_label).toBe("Kategori");
+    expect(map.category_label).toBe("Katogori");
   });
 });
