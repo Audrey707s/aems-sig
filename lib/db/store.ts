@@ -471,6 +471,8 @@ export function createAsset(
     attributes?: Record<string, unknown>;
     source_type?: string;
     source_batch_id?: string | null;
+    /** Internal import fast-path index; avoids rescanning the full asset table per row. */
+    _assetIndex?: Map<string, Asset>;
   },
 ): Asset {
   if (!hasPermission(actor, "asset:write")) {
@@ -506,7 +508,8 @@ export function createAsset(
   }
 
   // BR-ID-02 & BR-ID-05: Unique across all assets including soft-deleted ones
-  const existing = state.assets.find(
+  const compositeKey = buildAssetCompositeKey(companyCode, input.sap_asset_no, subNo, normOpts);
+  const existing = input._assetIndex?.get(compositeKey) ?? state.assets.find(
     (a) =>
       normalizeKey(a.company_code) === companyCode &&
       a.asset_key_norm === assetKeyNorm &&
@@ -555,6 +558,7 @@ export function createAsset(
   };
 
   state.assets.unshift(newAsset);
+  input._assetIndex?.set(compositeKey, newAsset);
   appendAuditLog(
     state,
     actor,
@@ -2335,6 +2339,15 @@ export function createAndValidateImportBatch(
 
   const stagedRows: ImportRowRecord[] = [];
   const seenKeysInFile = new Map<string, number>();
+  // Index existing assets once. A linear scan for every workbook row becomes
+  // quadratic on large SAP exports (16k rows can otherwise mean hundreds of
+  // millions of comparisons).
+  const existingAssetsByCompositeKey = new Map(
+    state.assets.map((asset) => [
+      buildAssetCompositeKey(asset.company_code, asset.sap_asset_no, asset.sap_sub_no, normOpts),
+      asset,
+    ]),
+  );
 
   // For MAPPING imports, also track parent graph within the file to detect intra-file cycles (BR-IM-09)
   const fileMappingEdges = new Map<string, string>(); // childEqNorm -> parentEqNorm
@@ -2540,15 +2553,7 @@ export function createAndValidateImportBatch(
       }
 
       if (errors.length === 0) {
-        const existingAsset = state.assets.find(
-          (a) =>
-            buildAssetCompositeKey(
-              a.company_code,
-              a.sap_asset_no,
-              a.sap_sub_no,
-              normOpts,
-            ) === keyNorm,
-        );
+        const existingAsset = existingAssetsByCompositeKey.get(keyNorm);
         if (existingAsset) {
           baseRowVersion = existingAsset.row_version;
           // Compare mapped fields against existingAsset (A-08: blank cells do not overwrite unless configured)
@@ -3192,6 +3197,12 @@ export function commitImportBatch(
         padNumeric: state.app_settings.normalization.pad_numeric_sap_asset,
         padLength: state.app_settings.normalization.sap_asset_pad_length,
       };
+      const assetsByCompositeKey = new Map(
+        state.assets.map((asset) => [
+          buildAssetCompositeKey(asset.company_code, asset.sap_asset_no, asset.sap_sub_no, normOpts),
+          asset,
+        ]),
+      );
 
       for (const row of rows) {
         // Rows committed by an earlier PARTIAL run are immutable in a retry.
@@ -3230,15 +3241,7 @@ export function commitImportBatch(
           normOpts,
         );
 
-        const existing = state.assets.find(
-          (a) =>
-            buildAssetCompositeKey(
-              a.company_code,
-              a.sap_asset_no,
-              a.sap_sub_no,
-              normOpts,
-            ) === keyNorm,
-        );
+        const existing = assetsByCompositeKey.get(keyNorm);
 
         if (!existing) {
           createAsset(actor, {
@@ -3264,6 +3267,7 @@ export function commitImportBatch(
               (m.status as "ACTIVE" | "INACTIVE" | "DISPOSED") || "ACTIVE",
             source_type: "EXCEL",
             source_batch_id: batch.id,
+            _assetIndex: assetsByCompositeKey,
           });
           row.result_status = "INSERTED";
           row.result_message = "Berhasil ditambahkan";
