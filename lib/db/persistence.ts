@@ -351,7 +351,27 @@ export function supabasePersistenceDriver(): PersistenceDriver {
           const chunk: DatabaseChanges = {
             import_rows: {upsert: stagedRows.slice(offset, offset + chunkSize), remove: []},
           };
-          nextRevision = await applyChangeSet(nextRevision, chunk);
+          // Unrelated user writes may advance the global revision between
+          // staging chunks. Rebase this idempotent row chunk on the latest
+          // revision instead of failing a valid import for an unrelated edit.
+          let staged = false;
+          for (let attempt = 0; attempt < 3 && !staged; attempt++) {
+            try {
+              nextRevision = await applyChangeSet(nextRevision, chunk);
+              staged = true;
+            } catch (error) {
+              if (!(error instanceof AemsError) || error.code !== "VERSION_CONFLICT" || attempt === 2) throw error;
+              const {data: latest, error: readError} = await client.rpc("aems_read_state");
+              if (readError || !latest?.tables || !Number.isSafeInteger(latest.revision)) throw error;
+              const persisted = flattenDatabase(hydrateDatabase(latest.tables as DatabaseRows));
+              if (changesMatchPersistedState(chunk, persisted)) {
+                nextRevision = Number(latest.revision);
+                staged = true;
+              } else {
+                nextRevision = Number(latest.revision);
+              }
+            }
+          }
         }
         if (originalBatchChanges) {
           const finalBatch = originalBatchChanges.upsert.find(row => String(row.id) === batchId);
