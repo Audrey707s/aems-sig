@@ -27,10 +27,13 @@ async function handleGET(
     }
     const totalPages = Math.max(1, Math.ceil(result.total / pageSize));
     const safePage = Math.min(page, totalPages);
+    const pageResult = safePage === page
+      ? result
+      : await getImportBatchRowsPage(id, (safePage - 1) * pageSize, pageSize);
 
     return NextResponse.json({
       data: batch,
-      rows: result.rows,
+      rows: pageResult.rows,
       pagination: {page: safePage, page_size: pageSize, total: result.total, total_pages: totalPages},
     });
   } catch (err) {
