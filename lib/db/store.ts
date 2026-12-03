@@ -3215,6 +3215,7 @@ export function commitImportBatch(
           asset,
         ]),
       );
+      const importedAssetsStart = state.assets.length;
 
       for (const row of rows) {
         // Rows committed by an earlier PARTIAL run are immutable in a retry.
@@ -3342,6 +3343,10 @@ export function commitImportBatch(
           replacedCount++;
         }
       }
+      // Restore the existing newest-first list order in one O(n) operation
+      // after batch creation; per-row unshift would make 16k imports quadratic.
+      const newlyImportedAssets = state.assets.splice(importedAssetsStart);
+      if (newlyImportedAssets.length) state.assets.unshift(...newlyImportedAssets.reverse());
     } else if (batch.import_type === "EQUIPMENT_MASTER") {
       for (const row of rows) {
         if (row.validation_status === "INVALID") {
