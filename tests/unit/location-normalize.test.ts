@@ -1,5 +1,6 @@
 import {describe, expect, it} from "vitest";
 import {
+  buildAssetCompositeKey,
   isEmptyLocationPlaceholder,
   normalizeCategoryLabel,
   normalizeLocationPath,
@@ -37,6 +38,12 @@ describe("SAP location normalization", () => {
     expect(normalizeSapSubNumber(0)).toBe("0000");
     expect(normalizeSapSubNumber("0000")).toBe("0000");
     expect(normalizeSapSubNumber("0001")).toBe("0001");
+  });
+
+  it("treats SAP subnumber 0 and AEMS default 0000 as the same asset key", () => {
+    expect(buildAssetCompositeKey("2000", "190000015288", "0")).toBe(
+      buildAssetCompositeKey("2000", "190000015288", "0000"),
+    );
   });
 
 });
