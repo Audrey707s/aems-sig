@@ -274,7 +274,10 @@ export function supabasePersistenceDriver(): PersistenceDriver {
         let commitError: unknown;
         try {
           const {data, error} = await client.rpc("aems_apply_changes", {p_revision: expectedRevision, p_changes: changeSet});
-          if (!error) return Number.isSafeInteger(data) ? Number(data) : expectedRevision;
+          if (!error) {
+            const returnedRevision = Number(data);
+            return Number.isSafeInteger(returnedRevision) ? returnedRevision : expectedRevision;
+          }
           if (error.code === "40001") {
             throw new AemsError("VERSION_CONFLICT", "Data telah berubah oleh pengguna lain. Muat ulang sebelum menyimpan kembali.", 409);
           }
@@ -329,7 +332,8 @@ export function supabasePersistenceDriver(): PersistenceDriver {
           String(row.id) === batchId ? {...row, status: "PARSING"} : row
         ),
       };
-      const initialChanges: DatabaseChanges = {...changes, import_rows: undefined};
+      const initialChanges: DatabaseChanges = {...changes};
+      delete initialChanges.import_rows;
       if (stagedBatchChanges) initialChanges.import_batches = stagedBatchChanges;
       try {
         if (Object.keys(initialChanges).some(key => key !== "import_rows" && !!initialChanges[key as TableName])) {
