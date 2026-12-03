@@ -16,7 +16,11 @@ async function handleGET() {
       ? await listImportBatchSummaries(profile.id, canViewAll)
       : getAemsState().import_batches
           .filter(batch => canViewAll || batch.uploaded_by === profile.id)
-          .map(({rows: _rows, ...batch}) => batch);
+          .map(batch => {
+            const summary = {...batch};
+            delete summary.rows;
+            return summary;
+          });
 
     return NextResponse.json({ data: batches });
   } catch (err) {
@@ -124,7 +128,8 @@ async function handlePOST(req: NextRequest) {
       idempotency_key: req.headers.get("Idempotency-Key") || undefined,
     });
 
-    const {rows: _rows, ...batchSummary} = batch;
+    const batchSummary = {...batch};
+    delete batchSummary.rows;
     const pendingCategoryCount = (batch.rows || []).filter(row =>
       Boolean((row.mapped_data.attributes as Record<string, unknown> | undefined)?.sap_category_label) &&
       !row.mapped_data.asset_category_id
