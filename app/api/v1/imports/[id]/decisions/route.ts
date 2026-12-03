@@ -17,7 +17,8 @@ async function handlePUT(
       row_decisions: body.row_decisions,
       commit_mode: body.commit_mode,
     });
-    const {rows: _rows, ...batchSummary} = updated;
+    const batchSummary = {...updated};
+    delete batchSummary.rows;
     return NextResponse.json({ data: batchSummary });
   } catch (err) {
     const formatted = formatErrorResponse(err);
