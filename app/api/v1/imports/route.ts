@@ -22,7 +22,7 @@ async function handleGET() {
             return summary;
           });
 
-    return NextResponse.json({ data: batches });
+    return NextResponse.json({ data: batches }, {headers: {"Cache-Control": "private, no-store"}});
   } catch (err) {
     const formatted = formatErrorResponse(err);
     return NextResponse.json(formatted.body, { status: formatted.status });
