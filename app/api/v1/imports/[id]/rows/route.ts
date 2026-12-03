@@ -50,7 +50,7 @@ async function handleGET(
       data: batch,
       rows: pageResult.rows,
       pagination: {page: safePage, page_size: pageSize, total: result.total, total_pages: totalPages},
-    });
+    }, {headers: {"Cache-Control": "private, no-store"}});
   } catch (err) {
     const formatted = formatErrorResponse(err);
     return NextResponse.json(formatted.body, { status: formatted.status });
