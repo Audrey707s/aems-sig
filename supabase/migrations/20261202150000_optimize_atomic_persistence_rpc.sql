@@ -117,3 +117,6 @@ begin
   return (select version from aems_internal.revision where id);
 end;
 $$;
+revoke all on function public.aems_apply_changes(bigint,jsonb) from public, anon, authenticated;
+grant execute on function public.aems_apply_changes(bigint,jsonb) to service_role;
+notify pgrst, 'reload schema';
