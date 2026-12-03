@@ -31,7 +31,9 @@ import { AemsError } from "@/lib/utils/errors";
 import {
   buildAssetCompositeKey,
   buildEquipmentCompositeKey,
+  isEmptyLocationPlaceholder,
   normalizeKey,
+  normalizeLocationPath,
 } from "@/lib/utils/normalize";
 import { canRunImportType, hasPermission } from "@/lib/permissions/rbac";
 
@@ -2470,33 +2472,26 @@ export function createAndValidateImportBatch(
         }
       }
 
-      if (mapped.location_code || mapped.location_label) {
-        const locCode = normalizeKey(String(mapped.location_code ?? ""));
-        let loc = locCode
+      const locationCode = isEmptyLocationPlaceholder(mapped.location_code)
+        ? ""
+        : normalizeKey(String(mapped.location_code));
+      const locationLabel = isEmptyLocationPlaceholder(mapped.location_label)
+        ? ""
+        : String(mapped.location_label).trim();
+
+      if (locationCode || locationLabel) {
+        let loc = locationCode
           ? state.locations.find(
               (item) =>
                 item.is_active &&
-                (normalizeKey(item.code) === locCode ||
-                  normalizeKey(item.name) === locCode),
+                (normalizeKey(item.code) === locationCode ||
+                  normalizeKey(item.name) === locationCode),
             )
           : undefined;
 
-        // SAP exports may provide a location code and a human-readable
-        // hierarchical path (for example "Tuban - Tuban 2"). Resolve by code
-        // first, then by exact name or the complete AEMS parent path.
-        if (!loc && mapped.location_label) {
-          // Normalize hierarchy separators independently from business-key
-          // normalization. SAP exports may vary spaces/dash characters around
-          // separators, while location names themselves remain unchanged.
-          const normalizePath = (value: string) =>
-            value
-              .normalize("NFKC")
-              .replace(/[–—−]/g, "-")
-              .split(/\s*[-/]\s*/)
-              .map((part) => normalizeKey(part))
-              .filter(Boolean)
-              .join("-");
-          const locationLabel = normalizePath(String(mapped.location_label));
+        // Resolve ERP location paths after removing trailing source annotations.
+        if (!loc && locationLabel) {
+          const normalizedLabel = normalizeLocationPath(locationLabel);
           const getLocationPath = (locationId: string) => {
             const names: string[] = [];
             const visited = new Set<string>();
@@ -2509,22 +2504,22 @@ export function createAndValidateImportBatch(
                 ? state.locations.find((item) => item.id === parentId && item.is_active)
                 : undefined;
             }
-            return normalizePath(names.join(" - "));
+            return normalizeLocationPath(names.join(" - "));
           };
           loc = state.locations.find((item) => {
             if (!item.is_active) return false;
             const path = getLocationPath(item.id);
-            const leaf = normalizePath(item.name);
+            const leaf = normalizeLocationPath(item.name);
             return (
-              leaf === locationLabel ||
-              path === locationLabel ||
-              path.endsWith(`-${locationLabel}`)
+              leaf === normalizedLabel ||
+              path === normalizedLabel ||
+              path.endsWith(`-${normalizedLabel}`)
             );
           });
         }
 
         if (!loc) {
-          const sourceLocation = mapped.location_label || mapped.location_code;
+          const sourceLocation = locationLabel || locationCode;
           errors.push({
             code: "INVALID_REF",
             field: "location_code",
