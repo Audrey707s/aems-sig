@@ -71,7 +71,7 @@ begin
 
       if v_assignments is not null then
         execute format(
-          'update public.%I target set %s from jsonb_array_elements($1) incoming(value) cross join lateral jsonb_populate_record(null::public.%I, incoming.value) parsed where target.%I::text = incoming.value->>%L and (incoming.value - %L) <> '{}'::jsonb',
+          'update public.%I target set %s from jsonb_array_elements($1) incoming(value) cross join lateral jsonb_populate_record(null::public.%I, incoming.value) parsed where target.%I::text = incoming.value->>%L and (incoming.value - %L) <> ''{}''::jsonb',
           v_table, v_assignments, v_table, v_key, v_key, v_key
         ) using p_changes->v_table->'upsert';
       end if;
