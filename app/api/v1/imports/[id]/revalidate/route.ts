@@ -12,7 +12,8 @@ async function handlePOST(
     const profile = await getCurrentProfile();
     const { id } = await context.params;
     const batch = revalidateImportBatch(profile, id);
-    return NextResponse.json({ data: batch });
+    const {rows: _rows, ...batchSummary} = batch;
+    return NextResponse.json({ data: batchSummary });
   } catch (err) {
     const formatted = formatErrorResponse(err);
     return NextResponse.json(formatted.body, { status: formatted.status });
