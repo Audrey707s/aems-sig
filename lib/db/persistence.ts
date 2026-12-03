@@ -27,10 +27,13 @@ export function changesMatchPersistedState(changes: DatabaseChanges, persisted: 
     const table = tableName as TableName;
     const key = keyFor(table);
     const rows = persisted[table];
-    return (change?.upsert ?? []).every(row => {
-      const actual = rows.find(candidate => String(candidate[key]) === String(row[key]));
-      return !!actual && stableSerialize(actual) === stableSerialize(row);
-    }) && (change?.remove ?? []).every(id => !rows.some(row => String(row[key]) === String(id)));
+    const byId = new Map(rows.map(row => [String(row[key]), row]));
+    return (change?.upsert ?? []).every(patch => {
+      const actual = byId.get(String(patch[key]));
+      return !!actual && Object.entries(patch).every(([field, value]) =>
+        stableSerialize(actual[field]) === stableSerialize(value)
+      );
+    }) && (change?.remove ?? []).every(id => !byId.has(String(id)));
   });
 }
 
@@ -167,10 +170,29 @@ export function databaseDiff(before: DatabaseRows, after: DatabaseRows): Databas
   const changes: DatabaseChanges = {};
   for (const table of PERSISTED_TABLES) {
     const key = keyFor(table);
-    const old = new Map(before[table].map(r => [String(r[key]), stableSerialize(r)]));
-    const current = new Set(after[table].map(r => String(r[key])));
-    const upsert = after[table].filter(r => old.get(String(r[key])) !== stableSerialize(r));
-    const remove = before[table].filter(r => !current.has(String(r[key]))).map(r => String(r[key]));
+    const old = new Map(before[table].map(row => [String(row[key]), row]));
+    const current = new Set(after[table].map(row => String(row[key])));
+    const upsert: Row[] = [];
+    for (const row of after[table]) {
+      const previous = old.get(String(row[key]));
+      if (!previous) {
+        upsert.push(row);
+        continue;
+      }
+      const patch: Row = {[key]: row[key]};
+      let changed = false;
+      for (const field of new Set([...Object.keys(previous), ...Object.keys(row)])) {
+        if (field === key) continue;
+        const hasNext = Object.prototype.hasOwnProperty.call(row, field);
+        const nextValue = hasNext ? row[field] : null;
+        if (stableSerialize(previous[field]) !== stableSerialize(nextValue)) {
+          patch[field] = nextValue;
+          changed = true;
+        }
+      }
+      if (changed) upsert.push(patch);
+    }
+    const remove = before[table].filter(row => !current.has(String(row[key]))).map(row => String(row[key]));
     if (remove.length && table !== "equipment_active_parent") throw new AemsError("FORBIDDEN", "Data dan riwayat tidak boleh dihapus permanen.", 403);
     if (upsert.length || remove.length) changes[table] = {upsert, remove};
   }
