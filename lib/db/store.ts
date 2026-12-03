@@ -3179,6 +3179,7 @@ export function commitImportBatch(
     audit_logs: state.audit_logs,
   });
 
+  const batchAuditStart = state.audit_logs.length;
   let insertedCount = batch.inserted_count || 0;
   let replacedCount = batch.replaced_count || 0;
   let skippedCount = batch.skipped_count || 0;
@@ -3520,6 +3521,11 @@ export function commitImportBatch(
       ["status"],
       batch.id,
     );
+
+    // Batch entries were appended during the loop for O(1) writes. Move the
+    // complete group to the front once to retain the newest-first audit view.
+    const batchAuditEntries = state.audit_logs.splice(batchAuditStart);
+    if (batchAuditEntries.length) state.audit_logs.unshift(...batchAuditEntries.reverse());
 
     return batch;
   } catch (err) {
