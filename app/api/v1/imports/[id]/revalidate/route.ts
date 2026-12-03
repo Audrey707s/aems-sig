@@ -12,7 +12,8 @@ async function handlePOST(
     const profile = await getCurrentProfile();
     const { id } = await context.params;
     const batch = revalidateImportBatch(profile, id);
-    const {rows: _rows, ...batchSummary} = batch;
+    const batchSummary = {...batch};
+    delete batchSummary.rows;
     const pendingCategoryCount = (batch.rows || []).filter(row =>
       Boolean((row.mapped_data.attributes as Record<string, unknown> | undefined)?.sap_category_label) &&
       !row.mapped_data.asset_category_id
