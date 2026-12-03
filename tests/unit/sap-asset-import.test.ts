@@ -199,7 +199,7 @@ describe("SAP FI-AA asset import header detection", () => {
     expect(committed.inserted_count).toBe(rowCount);
     expect(state.assets.filter((asset) => asset.source_batch_id === batch.id)).toHaveLength(rowCount);
     expect(state.audit_logs.filter((entry) => entry.import_batch_id === batch.id)).toHaveLength(rowCount + 1);
-  }, 30000);;
+  }, 30000);
 
   it("automatically maps previously imported category labels when the matching master category is created", () => {
     const state = getAemsState();
