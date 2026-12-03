@@ -79,10 +79,12 @@ export function isEmptyLocationPlaceholder(raw: unknown): boolean {
  * the canonical four-character value "0000".
  */
 export function normalizeSapSubNumber(
-  raw: string | number | null | undefined,
+  raw: unknown,
   defaultValue = "0000",
 ): string {
-  const normalized = normalizeKey(raw || defaultValue);
+  const candidate =
+    typeof raw === "string" || typeof raw === "number" ? raw : defaultValue;
+  const normalized = normalizeKey(candidate || defaultValue);
   return /^0+$/.test(normalized) ? normalizeKey(defaultValue) : normalized;
 }
 
