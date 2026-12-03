@@ -35,6 +35,7 @@ import {
   normalizeCategoryLabel,
   normalizeKey,
   normalizeLocationPath,
+  normalizeSapSubNumber,
 } from "@/lib/utils/normalize";
 import { canRunImportType, hasPermission } from "@/lib/permissions/rbac";
 
@@ -494,8 +495,9 @@ export function createAsset(
   const companyCode = normalizeKey(
     input.company_code || state.app_settings.normalization.default_company_code,
   );
-  const subNo = normalizeKey(
-    input.sap_sub_no || state.app_settings.normalization.default_sub_no,
+  const subNo = normalizeSapSubNumber(
+    input.sap_sub_no,
+    state.app_settings.normalization.default_sub_no,
   );
   const assetKeyNorm = normalizeKey(input.sap_asset_no, normOpts);
 
@@ -508,7 +510,7 @@ export function createAsset(
     (a) =>
       normalizeKey(a.company_code) === companyCode &&
       a.asset_key_norm === assetKeyNorm &&
-      normalizeKey(a.sap_sub_no) === subNo,
+      normalizeSapSubNumber(a.sap_sub_no, state.app_settings.normalization.default_sub_no) === subNo,
   );
 
   if (existing) {
@@ -642,7 +644,9 @@ export function updateAsset(
 
   const nextCompany = input.company_code?.trim() ?? asset.company_code;
   const nextNumber = input.sap_asset_no?.trim() ?? asset.sap_asset_no;
-  const nextSub = input.sap_sub_no?.trim() ?? asset.sap_sub_no;
+  const nextSub = input.sap_sub_no !== undefined
+    ? normalizeSapSubNumber(input.sap_sub_no, state.app_settings.normalization.default_sub_no)
+    : asset.sap_sub_no;
   const identityChanged =
     nextCompany !== asset.company_code ||
     nextNumber !== asset.sap_asset_no ||
@@ -664,7 +668,7 @@ export function updateAsset(
         (a) =>
           a.id !== asset.id &&
           a.company_code === nextCompany &&
-          a.sap_sub_no === nextSub &&
+          normalizeSapSubNumber(a.sap_sub_no, state.app_settings.normalization.default_sub_no) === nextSub &&
           a.asset_key_norm === normalizeKey(nextNumber),
       )
     )
@@ -2402,9 +2406,10 @@ export function createAndValidateImportBatch(
           state.app_settings.normalization.default_company_code,
       ).trim();
       const sapAssetNo = String(mapped.sap_asset_no ?? "").trim();
-      const sapSubNo = String(
-        mapped.sap_sub_no || state.app_settings.normalization.default_sub_no,
-      ).trim();
+      const sapSubNo = normalizeSapSubNumber(
+        mapped.sap_sub_no,
+        state.app_settings.normalization.default_sub_no,
+      );
       const name = String(mapped.name ?? "").trim();
 
       if (!sapAssetNo) {
@@ -3214,8 +3219,9 @@ export function commitImportBatch(
             state.app_settings.normalization.default_company_code,
         );
         const sapAssetNo = String(m.sap_asset_no).trim();
-        const sapSubNo = String(
-          m.sap_sub_no || state.app_settings.normalization.default_sub_no,
+        const sapSubNo = normalizeSapSubNumber(
+          m.sap_sub_no,
+          state.app_settings.normalization.default_sub_no,
         );
         const keyNorm = buildAssetCompositeKey(
           companyCode,
