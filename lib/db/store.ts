@@ -610,7 +610,7 @@ function validateMasterReferences(
 export function updateAsset(
   actor: Profile,
   assetId: string,
-  input: Partial<Asset> & { row_version: number; change_reason?: string },
+  input: Partial<Asset> & { row_version: number; change_reason?: string; _importBatchId?: string | null },
   knownAsset?: Asset,
 ): Asset {
   if (!hasPermission(actor, "asset:write")) {
@@ -764,6 +764,7 @@ export function updateAsset(
       oldValues,
       newValues,
       changedFields,
+      input._importBatchId ?? null,
     );
   }
 
@@ -3301,8 +3302,9 @@ export function commitImportBatch(
           }
 
           // BR-IM-03 & A-08: Replace only updates mapped non-blank fields; never touches children/relationships
-          const patch: Partial<Asset> & { row_version: number } = {
+          const patch: Partial<Asset> & { row_version: number; _importBatchId: string } = {
             row_version: existing.row_version,
+            _importBatchId: batch.id,
           };
           if (m.name && String(m.name).trim() !== "")
             patch.name = String(m.name).trim();
@@ -3526,6 +3528,7 @@ export function commitImportBatch(
     state.mapping_change_requests = parsed.mapping_change_requests;
     state.mapping_history = parsed.mapping_history;
     state.audit_logs = parsed.audit_logs;
+    auditNextIdByState.delete(state);
 
     batch.status = "FAILED";
     batch.failed_count = (batch.rows || []).filter(
