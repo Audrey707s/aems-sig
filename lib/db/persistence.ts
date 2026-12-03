@@ -283,7 +283,8 @@ export function supabasePersistenceDriver(): PersistenceDriver {
         // Preserve the original commit failure when verification is unavailable.
       }
       throw failure;
-    },  };
+    },
+  };
 }
 
 /** A response is successful only after its complete database transaction commits. */
