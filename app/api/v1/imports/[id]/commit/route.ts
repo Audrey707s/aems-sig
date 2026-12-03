@@ -1,4 +1,4 @@
-import { withAemsPersistence } from "@/lib/db/persistence";
+import { withAemsImportBatchPersistence } from "@/lib/db/persistence";
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentProfile } from "@/lib/auth/session";
 import { commitImportBatch } from "@/lib/db/store";
@@ -22,4 +22,4 @@ async function handlePOST(
   }
 }
 
-export const POST = withAemsPersistence(handlePOST);
+export const POST = withAemsImportBatchPersistence(handlePOST);
