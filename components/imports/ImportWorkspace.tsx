@@ -70,12 +70,13 @@ export default function ImportWorkspace({ type }: { type: ImportType }) {
     setRowsPage(json.pagination?.page || 1);
     setRowsTotalPages(json.pagination?.total_pages || 1);
     setRowsTotal(json.pagination?.total || 0);
-    setPendingCategoryCount(json.pending_category_count || 0);
+    if (json.pending_category_count !== undefined) setPendingCategoryCount(json.pending_category_count || 0);
   }, []);
 
   const handleSelectBatch = async (batch: ImportBatchRecord) => {
     setActiveBatch({...batch, rows: []});
     setRowDecisions({});
+    setPendingCategoryCount(0);
     setErrorMsg(null);
     try {
       await loadBatchRows(batch.id, 1);
@@ -129,6 +130,7 @@ export default function ImportWorkspace({ type }: { type: ImportType }) {
       }
       setActiveBatch({...json.data, rows: []});
       setRowDecisions({});
+      setPendingCategoryCount(json.pending_category_count || 0);
       await loadBatchRows(json.data.id, 1);
       loadHistory();
     } catch {
@@ -220,6 +222,7 @@ export default function ImportWorkspace({ type }: { type: ImportType }) {
       }
       setActiveBatch({...json.data, rows: []});
       setRowDecisions({});
+      setPendingCategoryCount(json.pending_category_count || 0);
       await loadBatchRows(json.data.id, 1);
       loadHistory();
     } catch {
@@ -242,6 +245,7 @@ export default function ImportWorkspace({ type }: { type: ImportType }) {
       }
       setActiveBatch({...json.data, rows: []});
       setRowDecisions({});
+      setPendingCategoryCount(json.pending_category_count || 0);
       await loadBatchRows(json.data.id, 1);
       loadHistory();
     } catch {
