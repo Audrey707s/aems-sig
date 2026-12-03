@@ -74,6 +74,18 @@ export function isEmptyLocationPlaceholder(raw: unknown): boolean {
  * Builds canonical composite business key for SAP Asset (BR-ID-02):
  * (company_code, normalized_asset_no, sub_number)
  */
+/**
+ * SAP represents the main asset sub-number as zero, while AEMS stores it as
+ * the canonical four-character value "0000".
+ */
+export function normalizeSapSubNumber(
+  raw: string | number | null | undefined,
+  defaultValue = "0000",
+): string {
+  const normalized = normalizeKey(raw || defaultValue);
+  return /^0+$/.test(normalized) ? normalizeKey(defaultValue) : normalized;
+}
+
 export function buildAssetCompositeKey(
   companyCode: string | null | undefined,
   sapAssetNo: string | null | undefined,
@@ -82,7 +94,7 @@ export function buildAssetCompositeKey(
 ): string {
   const cc = normalizeKey(companyCode || "MAIN");
   const assetNorm = normalizeKey(sapAssetNo, options);
-  const sub = normalizeKey(sapSubNo || "0000");
+  const sub = normalizeSapSubNumber(sapSubNo, "0000");
   return `${cc}::${assetNorm}::${sub}`;
 }
 
