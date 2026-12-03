@@ -1,6 +1,7 @@
 import {describe, expect, it} from "vitest";
 import {
   isEmptyLocationPlaceholder,
+  normalizeCategoryLabel,
   normalizeLocationPath,
 } from "@/lib/utils/normalize";
 
@@ -21,4 +22,13 @@ describe("SAP location normalization", () => {
     expect(isEmptyLocationPlaceholder("")).toBe(true);
     expect(isEmptyLocationPlaceholder("Tuban - Tuban 3")).toBe(false);
   });
+  it("matches category names across ampersand, punctuation, and 'dan' variants", () => {
+    expect(normalizeCategoryLabel("Mesin&Peralatan&Perlengkapan")).toBe(
+      normalizeCategoryLabel("Mesin, Peralatan, dan Perlengkapan"),
+    );
+    expect(normalizeCategoryLabel("Bangunan&Prasarana")).toBe(
+      normalizeCategoryLabel("Bangunan & Prasarana"),
+    );
+  });
+
 });
