@@ -12,7 +12,11 @@ async function handleGET() {
   try {
     const profile = await getCurrentProfile();
     const canViewAll = hasPermission(profile, "import:view_all");
-    const batches = await listImportBatchSummaries(profile.id, canViewAll);
+    const batches = process.env.AEMS_STORAGE_MODE === "supabase"
+      ? await listImportBatchSummaries(profile.id, canViewAll)
+      : getAemsState().import_batches
+          .filter(batch => canViewAll || batch.uploaded_by === profile.id)
+          .map(({rows: _rows, ...batch}) => batch);
 
     return NextResponse.json({ data: batches });
   } catch (err) {
