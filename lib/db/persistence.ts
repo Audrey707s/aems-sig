@@ -22,6 +22,18 @@ export interface PersistenceDriver {
 }
 const keyFor = (table: TableName) => table === "app_settings" ? "key" : table === "equipment_active_parent" ? "equipment_id" : "id";
 
+export function changesMatchPersistedState(changes: DatabaseChanges, persisted: DatabaseRows): boolean {
+  return Object.entries(changes).every(([tableName, change]) => {
+    const table = tableName as TableName;
+    const key = keyFor(table);
+    const rows = persisted[table];
+    return (change?.upsert ?? []).every(row => {
+      const actual = rows.find(candidate => String(candidate[key]) === String(row[key]));
+      return !!actual && stableSerialize(actual) === stableSerialize(row);
+    }) && (change?.remove ?? []).every(id => !rows.some(row => String(row[key]) === String(id)));
+  });
+}
+
 // Display fallbacks must not become persisted changes when their database snapshot was null.
 function withDisplayFallback<T extends Row>(row: T, key: string, value: unknown): T {
   if (row[key] == null && value != null) {
@@ -236,45 +248,42 @@ export function supabasePersistenceDriver(): PersistenceDriver {
       }
     },
     async commit(revision, changes) {
+      let commitError: unknown;
       try {
         const {error} = await client.rpc("aems_apply_changes", {p_revision: revision, p_changes: changes});
-        if (error?.code === "40001") throw new AemsError("VERSION_CONFLICT", "Data telah berubah oleh pengguna lain. Muat ulang sebelum menyimpan kembali.", 409);
-        if (error) {
-          const payloadBytes = new TextEncoder().encode(JSON.stringify(changes)).byteLength;
-          const failure = reportDatabaseFailure("commit", error, {
-            revision,
-            payloadBytes,
-            changedTables: Object.keys(changes),
-            changedRowCounts: Object.fromEntries(Object.entries(changes).map(([table, value]) => [table, (value?.upsert.length ?? 0) + (value?.remove.length ?? 0)])),
-          });
-          // A network timeout can hide a successful COMMIT response. Verify the
-          // exact intended rows before reporting failure or allowing a retry.
-          try {
-            const {data: latest, error: readError} = await client.rpc("aems_read_state");
-            if (!readError && latest?.tables && Number.isSafeInteger(latest.revision)) {
-              const persisted = flattenDatabase(hydrateDatabase(latest.tables as DatabaseRows));
-              const applied = Object.entries(changes).every(([tableName, change]) => {
-                const table = tableName as TableName;
-                const key = keyFor(table);
-                const rows = persisted[table];
-                return (change?.upsert ?? []).every(row => {
-                  const actual = rows.find(candidate => String(candidate[key]) === String(row[key]));
-                  return !!actual && stableSerialize(actual) === stableSerialize(row);
-                }) && (change?.remove ?? []).every(id => !rows.some(row => String(row[key]) === String(id)));
-              });
-              if (applied) return;
-            }
-          } catch {
-            // Preserve the original commit failure when verification is unavailable.
-          }
-          throw failure;
+        if (!error) return;
+        if (error.code === "40001") {
+          throw new AemsError("VERSION_CONFLICT", "Data telah berubah oleh pengguna lain. Muat ulang sebelum menyimpan kembali.", 409);
         }
+        commitError = error;
       } catch (error) {
         if (error instanceof AemsError) throw error;
-        throw reportDatabaseFailure("commit", error, {revision, changedTables: Object.keys(changes)});
+        // Fetch/network exceptions (including Cloudflare 520/5xx responses)
+        // are ambiguous: the database may have committed before the response failed.
+        commitError = error;
       }
-    },
-  };
+
+      const payloadBytes = new TextEncoder().encode(JSON.stringify(changes)).byteLength;
+      const failure = reportDatabaseFailure("commit", commitError, {
+        revision,
+        payloadBytes,
+        changedTables: Object.keys(changes),
+        changedRowCounts: Object.fromEntries(Object.entries(changes).map(([table, value]) => [table, (value?.upsert.length ?? 0) + (value?.remove.length ?? 0)])),
+      });
+
+      // Verify after BOTH PostgREST errors and thrown transport exceptions.
+      // Never blindly repeat a commit whose response may have been lost.
+      try {
+        const {data: latest, error: readError} = await client.rpc("aems_read_state");
+        if (!readError && latest?.tables && Number.isSafeInteger(latest.revision)) {
+          const persisted = flattenDatabase(hydrateDatabase(latest.tables as DatabaseRows));
+          if (changesMatchPersistedState(changes, persisted)) return;
+        }
+      } catch {
+        // Preserve the original commit failure when verification is unavailable.
+      }
+      throw failure;
+    },  };
 }
 
 /** A response is successful only after its complete database transaction commits. */
