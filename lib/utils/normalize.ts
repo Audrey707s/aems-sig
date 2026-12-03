@@ -39,6 +39,28 @@ export function normalizeKey(
  * Builds canonical composite business key for SAP Asset (BR-ID-02):
  * (company_code, normalized_asset_no, sub_number)
  */
+/**
+ * Normalizes a hierarchical location label from ERP exports.
+ * Removes trailing bracketed annotations while preserving the actual path.
+ */
+export function normalizeLocationPath(raw: string): string {
+  return String(raw ?? "")
+    .normalize("NFKC")
+    .replace(/[–—−]/g, "-")
+    .replace(/\\s*\\[[^\\]]*\\]\\s*$/g, "")
+    .split(/\\s*[-/]\\s*/)
+    .map((part) => normalizeKey(part))
+    .filter(Boolean)
+    .join("-");
+}
+
+/** Treat empty cells and the common SAP placeholder "0" as no location. */
+export function isEmptyLocationPlaceholder(raw: unknown): boolean {
+  if (raw === null || raw === undefined) return true;
+  const value = String(raw).trim();
+  return value === "" || value === "0";
+}
+
 export function buildAssetCompositeKey(
   companyCode: string | null | undefined,
   sapAssetNo: string | null | undefined,
