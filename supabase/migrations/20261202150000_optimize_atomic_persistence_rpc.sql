@@ -77,24 +77,22 @@ begin
       end if;
     end if;
 
-    -- Import batches can contain tens of thousands of rows. Insert all new
-    -- records in one set-based statement instead of issuing one SQL INSERT per
-    -- JSON row (which repeatedly fires statement triggers and magnifies latency).
-    select string_agg(format('%I',a.attname), ', ' order by a.attnum)
-      into v_columns
-    from pg_attribute a
-    where a.attrelid = format('public.%I',v_table)::regclass
-      and a.attnum > 0 and not a.attisdropped
-      and a.attgenerated = '' and exists (
-        select 1 from jsonb_array_elements(p_changes->v_table->'upsert') incoming(value)
-        where incoming.value ? a.attname
-      );
-    if v_columns is null then raise exception 'No writable columns in %', v_table; end if;
+    -- Inserts preserve PostgreSQL defaults by selecting only columns present
+    -- in each JSON object. NOT EXISTS avoids a separate SELECT-EXISTS statement.
+    for v_row in select value from jsonb_array_elements(p_changes->v_table->'upsert') loop
+      select string_agg(format('%I',a.attname), ', ' order by a.attnum)
+        into v_columns
+      from pg_attribute a
+      where a.attrelid = format('public.%I',v_table)::regclass
+        and a.attnum > 0 and not a.attisdropped
+        and a.attgenerated = '' and v_row ? a.attname;
+      if v_columns is null then raise exception 'No writable columns in %', v_table; end if;
 
-    execute format(
-      'insert into public.%I (%s) overriding system value select %s from jsonb_populate_recordset(null::public.%I, $1) incoming where not exists (select 1 from public.%I existing where existing.%I::text = incoming.%I::text)',
-      v_table, v_columns, v_columns, v_table, v_table, v_key, v_key
-    ) using p_changes->v_table->'upsert';
+      execute format(
+        'insert into public.%I (%s) overriding system value select %s from jsonb_populate_record(null::public.%I, $1) incoming where not exists (select 1 from public.%I existing where existing.%I::text = incoming.%I::text)',
+        v_table, v_columns, v_columns, v_table, v_table, v_key, v_key
+      ) using v_row;
+    end loop;
   end loop;
 
   if exists (
