@@ -179,6 +179,13 @@ export function databaseDiff(before: DatabaseRows, after: DatabaseRows): Databas
         upsert.push(row);
         continue;
       }
+      // Import row payloads contain raw_data + mapped_data JSON and dominate
+      // commit size. Their status/result changes use sparse patches; keep the
+      // established full-row semantics for every other domain table.
+      if (table !== "import_rows") {
+        if (stableSerialize(previous) !== stableSerialize(row)) upsert.push(row);
+        continue;
+      }
       const patch: Row = {[key]: row[key]};
       let changed = false;
       for (const field of new Set([...Object.keys(previous), ...Object.keys(row)])) {
@@ -186,7 +193,7 @@ export function databaseDiff(before: DatabaseRows, after: DatabaseRows): Databas
         const hasNext = Object.prototype.hasOwnProperty.call(row, field);
         const nextValue = hasNext ? row[field] : null;
         if (stableSerialize(previous[field]) !== stableSerialize(nextValue)) {
-          patch[field] = nextValue;
+          patch[field] = nextValue === undefined ? null : nextValue;
           changed = true;
         }
       }
