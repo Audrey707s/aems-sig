@@ -64,12 +64,12 @@ export async function parseExcelBuffer(
   const headerRow = worksheet.getRow(1);
   headerRow.eachCell({ includeEmpty: false }, (cell, colNumber) => {
     const val = extractCellPrimitive(cell.value);
-    const baseHeader = String(val ?? \`col_\${colNumber}\`).trim();
+    const baseHeader = String(val ?? `col_${colNumber}`).trim();
     const occurrence = (headerOccurrences.get(baseHeader) ?? 0) + 1;
     headerOccurrences.set(baseHeader, occurrence);
     // Keep repeated ERP column labels distinct instead of silently overwriting
     // one source column with another while building each row object.
-    headers[colNumber] = occurrence === 1 ? baseHeader : \`\${baseHeader}__\${occurrence}\`;
+    headers[colNumber] = occurrence === 1 ? baseHeader : `${baseHeader}__${occurrence}`;
   });
 
   const validHeaders = headers.filter(Boolean);
