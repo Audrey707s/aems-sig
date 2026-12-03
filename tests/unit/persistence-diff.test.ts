@@ -63,6 +63,42 @@ describe("AEMS persistence diff", () => {
 
     expect(databaseDiff(before, after)).toEqual({});
   });
+  it("uses sparse patches for import result updates without resending workbook payloads", () => {
+    const before = databaseFixture();
+    before.import_rows.push({
+      id: "60000000-0000-4000-8000-000000000001",
+      batch_id: "60000000-0000-4000-8000-000000000002",
+      row_number: 2,
+      raw_data: {SAP: "123", description: "large source payload"},
+      mapped_data: {sap_asset_no: "123", name: "Asset"},
+      key_norm: "MAIN::123::0000",
+      validation_status: "VALID",
+      errors: [],
+      match_status: "NEW",
+      action: "INSERT",
+      diff: null,
+      base_row_version: null,
+      result_status: null,
+      result_message: null,
+    });
+    const after = structuredClone(before);
+    after.import_rows[0].result_status = "INSERTED";
+    after.import_rows[0].result_message = "Berhasil ditambahkan";
+
+    const changes = databaseDiff(before, after);
+    const patch = changes.import_rows?.upsert[0];
+
+    expect(patch).toEqual({
+      id: "60000000-0000-4000-8000-000000000001",
+      result_status: "INSERTED",
+      result_message: "Berhasil ditambahkan",
+    });
+    expect(changesMatchPersistedState(changes, after)).toBe(true);
+    const stale = structuredClone(after);
+    stale.import_rows[0].result_status = null;
+    expect(changesMatchPersistedState(changes, stale)).toBe(false);
+  });
+
   it("recognizes a commit after an ambiguous network response only when every row matches", () => {
     const raw = databaseFixture();
     const before = flattenDatabase(hydrateDatabase(structuredClone(raw)));
