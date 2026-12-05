@@ -18,7 +18,7 @@ export type DatabaseChanges = Partial<Record<TableName, { upsert: Row[]; remove:
 export interface DatabaseSnapshot { revision: number; tables: DatabaseRows }
 export interface PersistenceDriver {
   read(): Promise<DatabaseSnapshot>;
-  commit(revision: number, changes: DatabaseChanges): Promise<void>;
+  commit(revision: number, changes: DatabaseChanges, context?: {importBatchId?: string; actorId?: string}): Promise<void>;
 }
 const keyFor = (table: TableName) => table === "app_settings" ? "key" : table === "equipment_active_parent" ? "equipment_id" : "id";
 
@@ -301,7 +301,35 @@ export function supabasePersistenceDriver(): PersistenceDriver {
         throw reportDatabaseFailure("read", error);
       }
     },
-    async commit(revision, changes) {
+    async commit(revision, changes, context) {
+      const batchUpserts = changes.import_batches?.upsert ?? [];
+      const batchRow = context?.importBatchId
+        ? batchUpserts.find(row => String(row.id) === context.importBatchId)
+        : undefined;
+      const hasAssetImportCommit =
+        !!context?.importBatchId &&
+        !!context.actorId &&
+        batchRow?.import_type === "ASSET_MASTER" &&
+        batchRow?.commit_mode === "PARTIAL" &&
+        (changes.assets?.upsert.length ?? 0) > 0 &&
+        (changes.equipment?.upsert.length ?? 0) === 0;
+      if (hasAssetImportCommit) {
+        const {data, error} = await client.rpc("aems_commit_asset_master_batch", {
+          p_batch_id: context!.importBatchId,
+          p_actor_id: context!.actorId,
+          p_idempotency_key: null,
+        });
+        if (error) throw reportDatabaseFailure("commit", error, {
+          batchId: context!.importBatchId,
+          strategy: "server_side_asset_master_batch",
+          assetCount: changes.assets?.upsert.length ?? 0,
+        });
+        if (!data || typeof data !== "object") {
+          throw new AemsError("INTERNAL_ERROR", "Hasil commit batch tidak valid.", 503);
+        }
+        return;
+      }
+
       const applyChangeSet = async (expectedRevision: number, changeSet: DatabaseChanges) => {
         let commitError: unknown;
         try {
@@ -549,7 +577,7 @@ export async function runPersistedOperation<T extends Response>(
     const response = await operation();
     if (response.ok) {
       const changes = databaseDiff(before, flattenDatabase(state));
-      if (Object.keys(changes).length) await driver.commit(snapshot.revision, changes);
+      if (Object.keys(changes).length) await driver.commit(snapshot.revision, changes, {importBatchId: options?.importBatchId, actorId: profile?.id});
     }
     response.headers.set("Cache-Control", "private, no-store");
     return response;
