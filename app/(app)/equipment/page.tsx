@@ -21,6 +21,7 @@ import { useColumnFilters } from "@/components/table/useColumnFilters";
 import { SearchField } from "@/components/ui/SearchField";
 import { NONE_VALUE, equipmentStatusOptions, kindOptions, physicalOptions } from "@/lib/table-query";
 import { useAuth } from "@/components/ui/AppShell";
+import { formatNumber } from "@/lib/utils/format-number";
 
 interface EnrichedEquipment {
   id: string;
@@ -336,7 +337,7 @@ function EquipmentContent() {
       {/* Create Modal */}
       <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
         <span role="status">
-          {total} data ditemukan · Halaman {page} dari {totalPages}
+          {formatNumber(total)} data ditemukan · Halaman {formatNumber(page)} dari {formatNumber(totalPages)}
         </span>
         <div className="flex gap-2">
           <button

@@ -1,4 +1,4 @@
-import { withAemsPersistence } from "@/lib/db/persistence";
+import { listImportBatchSummaries, withAemsPersistence } from "@/lib/db/persistence";
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { getCurrentProfile } from "@/lib/auth/session";
@@ -11,17 +11,18 @@ import { hasPermission } from "@/lib/permissions/rbac";
 async function handleGET() {
   try {
     const profile = await getCurrentProfile();
-    const state = getAemsState();
     const canViewAll = hasPermission(profile, "import:view_all");
+    const batches = process.env.AEMS_STORAGE_MODE === "supabase"
+      ? await listImportBatchSummaries(profile.id, canViewAll)
+      : getAemsState().import_batches
+          .filter(batch => canViewAll || batch.uploaded_by === profile.id)
+          .map(batch => {
+            const summary = {...batch};
+            delete summary.rows;
+            return summary;
+          });
 
-    const batches = state.import_batches
-      .filter((b) => canViewAll || b.uploaded_by === profile.id)
-      .map((b) => ({
-        ...b,
-        rows: undefined, // keep summary lightweight
-      }));
-
-    return NextResponse.json({ data: batches });
+    return NextResponse.json({ data: batches }, {headers: {"Cache-Control": "private, no-store"}});
   } catch (err) {
     const formatted = formatErrorResponse(err);
     return NextResponse.json(formatted.body, { status: formatted.status });
@@ -127,8 +128,14 @@ async function handlePOST(req: NextRequest) {
       idempotency_key: req.headers.get("Idempotency-Key") || undefined,
     });
 
+    const batchSummary = {...batch};
+    delete batchSummary.rows;
+    const pendingCategoryCount = (batch.rows || []).filter(row =>
+      Boolean((row.mapped_data.attributes as Record<string, unknown> | undefined)?.sap_category_label) &&
+      !row.mapped_data.asset_category_id
+    ).length;
     return NextResponse.json(
-      { data: batch, detected_headers: headers },
+      { data: batchSummary, detected_headers: headers, pending_category_count: pendingCategoryCount },
       { status: 201 }
     );
   } catch (err) {
@@ -137,6 +144,6 @@ async function handlePOST(req: NextRequest) {
   }
 }
 
-export const GET = withAemsPersistence(handleGET);
+export const GET = handleGET;
 
 export const POST = withAemsPersistence(handlePOST);

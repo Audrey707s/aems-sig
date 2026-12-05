@@ -21,6 +21,7 @@ import { useColumnFilters } from "@/components/table/useColumnFilters";
 import { SearchField } from "@/components/ui/SearchField";
 import { NONE_VALUE, statusOptions, mappingOptions, SUB_ASSET_HELP } from "@/lib/table-query";
 import { useAuth } from "@/components/ui/AppShell";
+import { formatNumber } from "@/lib/utils/format-number";
 
 interface EnrichedAsset {
   id: string;
@@ -266,7 +267,7 @@ function AssetsContent() {
                       {String(asset.attributes?.capitalized_on || "-")}
                     </td>
                     <td className="py-3 px-4 text-[#547792]">
-                      {asset.attributes?.useful_life !== undefined && asset.attributes?.useful_life !== null ? String(asset.attributes.useful_life) : "-"}
+                      {asset.attributes?.useful_life !== undefined && asset.attributes?.useful_life !== null ? formatNumber(Number(asset.attributes.useful_life)) : "-"}
                     </td>
                     <td className="py-3 px-4">
                       <div className="font-bold text-[#1A3263]">
@@ -292,8 +293,8 @@ function AssetsContent() {
                     <td className="py-3 px-4">
                       {asset.total_equipment_count > 0 ? (
                         <span className="aems-badge inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#E8EEF7] text-[#1A3263]">
-                          {asset.direct_equipment_count} Langsung /{" "}
-                          {asset.total_equipment_count} Total
+                          {formatNumber(asset.direct_equipment_count)} Langsung /{" "}
+                          {formatNumber(asset.total_equipment_count)} Total
                         </span>
                       ) : (
                         <span className="aems-badge inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#FEF6E7] text-[#8A580C] border border-[#FAB95B]/60">
@@ -340,7 +341,7 @@ function AssetsContent() {
       {/* Create Asset Modal */}
       <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
         <span role="status">
-          {total} data ditemukan · Halaman {page} dari {totalPages}
+          {formatNumber(total)} data ditemukan · Halaman {formatNumber(page)} dari {formatNumber(totalPages)}
         </span>
         <div className="flex gap-2">
           <button
