@@ -1,5 +1,6 @@
 "use client";
 
+import { formatNumber } from "@/lib/utils/format-number";
 import React, { useEffect, useState, useCallback } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -239,7 +240,7 @@ export default function EquipmentDetailPage() {
         {/* Direct Children */}
         <div className="p-5 rounded-xl bg-white border border-[#E8E2DB] space-y-3 text-xs shadow-sm">
           <h2 className="text-sm font-bold text-[#1A3263] border-b border-[#E8E2DB] pb-2">
-            Sub-Equipment / Komponen Anak ({direct_children.length})
+            Sub-Equipment / Komponen Anak ({formatNumber(direct_children.length)})
           </h2>
           {direct_children.length === 0 ? (
             <p className="text-[#547792]">Tidak ada sub-equipment langsung di bawah unit ini.</p>
