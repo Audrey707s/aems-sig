@@ -11,6 +11,7 @@ import {
   Play,
   RefreshCw,
 } from "lucide-react";
+import { formatNumber } from "@/lib/utils/format-number";
 import {
   CommitMode,
   DuplicateRowDecision,
@@ -419,16 +420,16 @@ export default function ImportWorkspace({ type }: { type: ImportType }) {
                 </span>
               </div>
               <p className="text-[#547792] mt-1">
-                Total: <b>{activeBatch.total_count}</b> baris | Baru:{" "}
-                <b className="text-emerald-700">{activeBatch.new_count}</b> |
+                Total: <b>{formatNumber(activeBatch.total_count)}</b> baris | Baru:{" "}
+                <b className="text-emerald-700">{formatNumber(activeBatch.new_count)}</b> |
                 Duplikat:{" "}
-                <b className="text-[#8A580C]">{activeBatch.dup_count}</b> |
+                <b className="text-[#8A580C]">{formatNumber(activeBatch.dup_count)}</b> |
                 Tidak Valid:{" "}
-                <b className="text-red-700">{activeBatch.invalid_count}</b>
+                <b className="text-red-700">{formatNumber(activeBatch.invalid_count)}</b>
               </p>
               {pendingCategoryCount > 0 && (
                 <p className="mt-3 font-semibold text-amber-700">
-                  {pendingCategoryCount} baris kategori belum tersedia di Master Kategori. Nilai sumber tetap disimpan dan akan otomatis dipetakan saat kategori dengan nama/kode yang sama dibuat.
+                  {formatNumber(pendingCategoryCount)} baris kategori belum tersedia di Master Kategori. Nilai sumber tetap disimpan dan akan otomatis dipetakan saat kategori dengan nama/kode yang sama dibuat.
                 </p>
               )}
             </div>
@@ -563,13 +564,13 @@ export default function ImportWorkspace({ type }: { type: ImportType }) {
           </div>
           <div className="mt-3 flex flex-col gap-2 border-t border-[#E8E2DB] pt-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs text-[#547792]">
-              {rowsTotal === 0 ? "Belum ada baris." : `Menampilkan ${(rowsPage - 1) * 100 + 1}–${Math.min(rowsPage * 100, rowsTotal)} dari ${rowsTotal.toLocaleString("id-ID")} baris`}
+              {rowsTotal === 0 ? "Belum ada baris." : `Menampilkan ${(rowsPage - 1) * 100 + 1}–${Math.min(rowsPage * 100, rowsTotal)} dari ${formatNumber(rowsTotal)} baris`}
             </p>
             <div className="flex items-center gap-2">
               <button type="button" disabled={rowsPage <= 1 || committing}
                 onClick={() => loadBatchRows(activeBatch.id, rowsPage - 1)}
                 className="rounded-lg border border-[#E8E2DB] px-3 py-1.5 text-xs font-bold text-[#1A3263] disabled:opacity-40">Sebelumnya</button>
-              <span className="text-xs font-semibold text-[#547792]">Halaman {rowsPage} / {rowsTotalPages}</span>
+              <span className="text-xs font-semibold text-[#547792]">Halaman {formatNumber(rowsPage)} / {formatNumber(rowsTotalPages)}</span>
               <button type="button" disabled={rowsPage >= rowsTotalPages || committing}
                 onClick={() => loadBatchRows(activeBatch.id, rowsPage + 1)}
                 className="rounded-lg border border-[#E8E2DB] px-3 py-1.5 text-xs font-bold text-[#1A3263] disabled:opacity-40">Berikutnya</button>
@@ -621,8 +622,8 @@ export default function ImportWorkspace({ type }: { type: ImportType }) {
                       {b.status}
                     </td>
                     <td className="py-2.5 px-3 font-mono text-[#1A3263]">
-                      {b.inserted_count} / {b.replaced_count} /{" "}
-                      {b.skipped_count} / {b.failed_count}
+                      {formatNumber(b.inserted_count)} / {formatNumber(b.replaced_count)} /{" "}
+                      {formatNumber(b.skipped_count)} / {formatNumber(b.failed_count)}
                     </td>
                   </tr>
                 ))}
