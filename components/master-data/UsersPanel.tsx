@@ -1,5 +1,6 @@
 "use client";
 
+import { formatNumber } from "@/lib/utils/format-number";
 import { useSearchParams } from "next/navigation";
 import { ColumnHeader } from "@/components/table/ColumnHeader";
 import { useColumnFilters } from "@/components/table/useColumnFilters";
@@ -112,14 +113,14 @@ export default function AdminUsersPage() {
           aria-pressed={filter === "all"}
           className="rounded-lg border bg-white px-4 py-2 text-sm"
         >
-          Semua Pengguna ({users.length})
+          Semua Pengguna ({formatNumber(users.length)})
         </button>
         <button
           onClick={() => setFilter("pending")}
           aria-pressed={filter === "pending"}
           className="rounded-lg border bg-white px-4 py-2 text-sm"
         >
-          Menunggu Penetapan ({users.filter((u) => !u.role).length})
+          Menunggu Penetapan ({formatNumber(users.filter((u) => !u.role).length)})
         </button>
       </div>
       {!emailConfigured && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Pengirim email pemberitahuan role belum dikonfigurasi. Penetapan akun tetap berlaku; email baru dapat dikirim setelah pengirim tersedia.</p>}
