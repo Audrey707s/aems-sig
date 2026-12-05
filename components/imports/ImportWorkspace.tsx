@@ -564,7 +564,7 @@ export default function ImportWorkspace({ type }: { type: ImportType }) {
           </div>
           <div className="mt-3 flex flex-col gap-2 border-t border-[#E8E2DB] pt-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs text-[#547792]">
-              {rowsTotal === 0 ? "Belum ada baris." : `Menampilkan ${(rowsPage - 1) * 100 + 1}–${Math.min(rowsPage * 100, rowsTotal)} dari ${formatNumber(rowsTotal)} baris`}
+              {rowsTotal === 0 ? "Belum ada baris." : `Menampilkan ${formatNumber((rowsPage - 1) * 100 + 1)}–${formatNumber(Math.min(rowsPage * 100, rowsTotal))} dari ${formatNumber(rowsTotal)} baris`}
             </p>
             <div className="flex items-center gap-2">
               <button type="button" disabled={rowsPage <= 1 || committing}
