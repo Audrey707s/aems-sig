@@ -1,5 +1,6 @@
 "use client";
 
+import { formatNumber } from "@/lib/utils/format-number";
 import React, { useEffect, useState, useCallback } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -195,7 +196,7 @@ export default function AssetDetailPage() {
         <div className="lg:col-span-2 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-[#1A3263]">
-              Struktur Hierarki Aset &amp; Equipment ({direct_equipment.length} Level-1)
+              Struktur Hierarki Aset &amp; Equipment ({formatNumber(direct_equipment.length)} Level-1)
             </h2>
           </div>
           {tree ? (
