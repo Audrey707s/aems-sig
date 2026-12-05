@@ -39,18 +39,18 @@ begin
    and coalesce(r.result_status,'') not in ('INSERTED','REPLACED','SKIPPED','PENDING_APPROVAL')
  ), candidates as (select * from normalized where asset_key_norm<>'' and nullif(btrim(m->>'name'),'') is not null),
  inserted as (
-  insert into public.assets(company_code,sap_asset_no,sap_sub_no,asset_key_norm,name,description,asset_category_id,location_id,cost_center,
+  insert into public.assets(company_code,sap_asset_no,sap_sub_no,name,description,asset_category_id,location_id,cost_center,
    acquisition_date,acquisition_value,currency,serial_no,attributes,status,source_type,source_batch_id,row_version,created_by,updated_by)
-  select c.company_code,btrim(c.m->>'sap_asset_no'),c.sub_no,c.asset_key_norm,btrim(c.m->>'name'),nullif(c.m->>'description',''),
+  select c.company_code,btrim(c.m->>'sap_asset_no'),c.sub_no,btrim(c.m->>'name'),nullif(c.m->>'description',''),
    nullif(c.m->>'asset_category_id','')::uuid,nullif(c.m->>'location_id','')::uuid,nullif(c.m->>'cost_center',''),
    coalesce(nullif(c.m->>'acquisition_date',''),nullif(c.m->>'capitalized_on',''))::date,nullif(c.m->>'acquisition_value','')::numeric,
    coalesce(nullif(upper(btrim(c.m->>'currency')),''),'IDR'),nullif(btrim(c.m->>'serial_no'),''),
    coalesce(c.m->'attributes','{}'::jsonb),coalesce(nullif(c.m->>'status',''),'ACTIVE'),'EXCEL',p_batch_id,1,p_actor_id,p_actor_id
   from candidates c on conflict(company_code,asset_key_norm,sap_sub_no) do nothing
-  returning company_code,asset_key_norm,sap_sub_no
+  returning company_code,sap_asset_no,sap_sub_no as sub_no
  ), marked as (
   update public.import_rows r set result_status='INSERTED',result_message='Berhasil ditambahkan'
-  from candidates c join inserted i using(company_code,asset_key_norm,sap_sub_no) where r.id=c.import_row_id returning r.id
+  from candidates c join inserted i on i.company_code=c.company_code and i.sap_asset_no=btrim(c.m->>'sap_asset_no') and i.sub_no=c.sub_no where r.id=c.import_row_id returning r.id
  ) select count(*) into v_inserted from marked;
  update public.import_rows r set result_status='FAILED',result_message='Nomor aset sudah terdaftar atau data wajib tidak lengkap'
   where r.batch_id=p_batch_id and r.validation_status='VALID' and r.match_status='NEW'
