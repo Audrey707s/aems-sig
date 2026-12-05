@@ -39,4 +39,8 @@ async function handlePOST(
   }
 }
 
+// Large imports run in one database transaction; keep the route alive long enough
+// for the bounded 50s PostgreSQL commit timeout to complete.
+export const maxDuration = 60;
+
 export const POST = withAemsImportBatchPersistence(handlePOST);
