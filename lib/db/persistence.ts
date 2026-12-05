@@ -18,7 +18,7 @@ export type DatabaseChanges = Partial<Record<TableName, { upsert: Row[]; remove:
 export interface DatabaseSnapshot { revision: number; tables: DatabaseRows }
 export interface PersistenceDriver {
   read(): Promise<DatabaseSnapshot>;
-  commit(revision: number, changes: DatabaseChanges): Promise<void>;
+  commit(revision: number, changes: DatabaseChanges, context?: {importBatchId?: string; actorId?: string}): Promise<void>;
 }
 const keyFor = (table: TableName) => table === "app_settings" ? "key" : table === "equipment_active_parent" ? "equipment_id" : "id";
 
@@ -27,10 +27,13 @@ export function changesMatchPersistedState(changes: DatabaseChanges, persisted: 
     const table = tableName as TableName;
     const key = keyFor(table);
     const rows = persisted[table];
-    return (change?.upsert ?? []).every(row => {
-      const actual = rows.find(candidate => String(candidate[key]) === String(row[key]));
-      return !!actual && stableSerialize(actual) === stableSerialize(row);
-    }) && (change?.remove ?? []).every(id => !rows.some(row => String(row[key]) === String(id)));
+    const byId = new Map(rows.map(row => [String(row[key]), row]));
+    return (change?.upsert ?? []).every(patch => {
+      const actual = byId.get(String(patch[key]));
+      return !!actual && Object.entries(patch).every(([field, value]) =>
+        stableSerialize(actual[field]) === stableSerialize(value)
+      );
+    }) && (change?.remove ?? []).every(id => !byId.has(String(id)));
   });
 }
 
@@ -167,10 +170,36 @@ export function databaseDiff(before: DatabaseRows, after: DatabaseRows): Databas
   const changes: DatabaseChanges = {};
   for (const table of PERSISTED_TABLES) {
     const key = keyFor(table);
-    const old = new Map(before[table].map(r => [String(r[key]), stableSerialize(r)]));
-    const current = new Set(after[table].map(r => String(r[key])));
-    const upsert = after[table].filter(r => old.get(String(r[key])) !== stableSerialize(r));
-    const remove = before[table].filter(r => !current.has(String(r[key]))).map(r => String(r[key]));
+    const old = new Map(before[table].map(row => [String(row[key]), row]));
+    const current = new Set(after[table].map(row => String(row[key])));
+    const upsert: Row[] = [];
+    for (const row of after[table]) {
+      const previous = old.get(String(row[key]));
+      if (!previous) {
+        upsert.push(row);
+        continue;
+      }
+      // Import row payloads contain raw_data + mapped_data JSON and dominate
+      // commit size. Their status/result changes use sparse patches; keep the
+      // established full-row semantics for every other domain table.
+      if (table !== "import_rows") {
+        if (stableSerialize(previous) !== stableSerialize(row)) upsert.push(row);
+        continue;
+      }
+      const patch: Row = {[key]: row[key], batch_id: row.batch_id};
+      let changed = false;
+      for (const field of new Set([...Object.keys(previous), ...Object.keys(row)])) {
+        if (field === key) continue;
+        const hasNext = Object.prototype.hasOwnProperty.call(row, field);
+        const nextValue = hasNext ? row[field] : null;
+        if (stableSerialize(previous[field]) !== stableSerialize(nextValue)) {
+          patch[field] = nextValue === undefined ? null : nextValue;
+          changed = true;
+        }
+      }
+      if (changed) upsert.push(patch);
+    }
+    const remove = before[table].filter(row => !current.has(String(row[key]))).map(row => String(row[key]));
     if (remove.length && table !== "equipment_active_parent") throw new AemsError("FORBIDDEN", "Data dan riwayat tidak boleh dihapus permanen.", 403);
     if (upsert.length || remove.length) changes[table] = {upsert, remove};
   }
@@ -233,10 +262,35 @@ export function supabasePersistenceDriver(): PersistenceDriver {
     );
   };
 
+  const readSnapshot = async () => {
+    const light = await client.rpc("aems_read_state_light");
+    // Backward-compatible until the additive lightweight snapshot migration
+    // has been applied to the database.
+    if (light.error?.code === "PGRST202") return client.rpc("aems_read_state");
+    return light;
+  };
+
+  const readTablesForChanges = async (latest: {tables: DatabaseRows}, changeSet: DatabaseChanges) => {
+    const batchIds = [...new Set((changeSet.import_rows?.upsert ?? [])
+      .map(row => String(row.batch_id || ""))
+      .filter(Boolean))];
+    if (batchIds.length) {
+      const loadedRows: Row[] = [];
+      for (const batchId of batchIds) {
+        loadedRows.push(...await getImportBatchRowsForMutation(batchId));
+      }
+      latest.tables.import_rows = [
+        ...latest.tables.import_rows.filter(row => !batchIds.includes(String(row.batch_id))),
+        ...loadedRows,
+      ];
+    }
+    return flattenDatabase(hydrateDatabase(latest.tables));
+  };
+
   return {
     async read() {
       try {
-        const {data, error} = await client.rpc("aems_read_state");
+        const {data, error} = await readSnapshot();
         if (error) throw reportDatabaseFailure("read", error);
         if (!data || !Number.isSafeInteger(data.revision)) {
           throw reportDatabaseFailure("read", new Error("aems_read_state returned an invalid snapshot"));
@@ -247,49 +301,274 @@ export function supabasePersistenceDriver(): PersistenceDriver {
         throw reportDatabaseFailure("read", error);
       }
     },
-    async commit(revision, changes) {
-      let commitError: unknown;
-      try {
-        const {error} = await client.rpc("aems_apply_changes", {p_revision: revision, p_changes: changes});
-        if (!error) return;
-        if (error.code === "40001") {
-          throw new AemsError("VERSION_CONFLICT", "Data telah berubah oleh pengguna lain. Muat ulang sebelum menyimpan kembali.", 409);
+    async commit(revision, changes, context) {
+      const batchUpserts = changes.import_batches?.upsert ?? [];
+      const batchRow = context?.importBatchId
+        ? batchUpserts.find(row => String(row.id) === context.importBatchId)
+        : undefined;
+      const hasAssetImportCommit =
+        !!context?.importBatchId &&
+        !!context.actorId &&
+        batchRow?.import_type === "ASSET_MASTER" &&
+        batchRow?.commit_mode === "PARTIAL" &&
+        (changes.assets?.upsert.length ?? 0) > 0 &&
+        (changes.equipment?.upsert.length ?? 0) === 0;
+      if (hasAssetImportCommit) {
+        const {data, error} = await client.rpc("aems_commit_asset_master_batch", {
+          p_batch_id: context!.importBatchId,
+          p_actor_id: context!.actorId,
+          p_idempotency_key: null,
+        });
+        if (error) throw reportDatabaseFailure("commit", error, {
+          batchId: context!.importBatchId,
+          strategy: "server_side_asset_master_batch",
+          assetCount: changes.assets?.upsert.length ?? 0,
+        });
+        if (!data || typeof data !== "object") {
+          throw new AemsError("INTERNAL_ERROR", "Hasil commit batch tidak valid.", 503);
         }
-        commitError = error;
+        return;
+      }
+
+      const applyChangeSet = async (expectedRevision: number, changeSet: DatabaseChanges) => {
+        let commitError: unknown;
+        try {
+          const {data, error} = await client.rpc("aems_apply_changes", {p_revision: expectedRevision, p_changes: changeSet});
+          if (!error) {
+            const returnedRevision = Number(data);
+            return Number.isSafeInteger(returnedRevision) ? returnedRevision : expectedRevision;
+          }
+          if (error.code === "40001") {
+            throw new AemsError("VERSION_CONFLICT", "Data telah berubah oleh pengguna lain. Muat ulang sebelum menyimpan kembali.", 409);
+          }
+          commitError = error;
+        } catch (error) {
+          if (error instanceof AemsError) throw error;
+          commitError = error;
+        }
+
+        const payloadBytes = new TextEncoder().encode(JSON.stringify(changeSet)).byteLength;
+        const failure = reportDatabaseFailure("commit", commitError, {
+          revision: expectedRevision,
+          payloadBytes,
+          changedTables: Object.keys(changeSet),
+          changedRowCounts: Object.fromEntries(Object.entries(changeSet).map(([table, value]) => [table, (value?.upsert.length ?? 0) + (value?.remove.length ?? 0)])),
+        });
+        try {
+          const {data: latest, error: readError} = await readSnapshot();
+          if (!readError && latest?.tables && Number.isSafeInteger(latest.revision)) {
+            const persisted = await readTablesForChanges(latest as {tables: DatabaseRows}, changeSet);
+            if (changesMatchPersistedState(changeSet, persisted)) return Number(latest.revision);
+          }
+        } catch {
+          // Preserve the original commit failure when verification is unavailable.
+        }
+        throw failure;
+      };
+
+      const stagedRows = changes.import_rows?.upsert ?? [];
+      const nonRowTables = Object.keys(changes).filter(table => table !== "import_rows");
+      const isStagingOnly =
+        stagedRows.length > 500 &&
+        (changes.import_rows?.remove.length ?? 0) === 0 &&
+        nonRowTables.every(table => ["import_batches", "audit_logs"].includes(table)) &&
+        (changes.assets?.upsert.length ?? 0) === 0 &&
+        (changes.equipment?.upsert.length ?? 0) === 0;
+      if (!isStagingOnly) {
+        await applyChangeSet(revision, changes);
+        return;
+      }
+
+      const batchIds = new Set(stagedRows.map(row => String(row.batch_id)));
+      if (batchIds.size !== 1 || batchIds.has("undefined")) {
+        throw new AemsError("INTERNAL_ERROR", "Batch staging tidak konsisten; data tidak disimpan.", 500);
+      }
+      const batchId = [...batchIds][0];
+      let nextRevision = revision;
+      const originalBatchChanges = changes.import_batches;
+      const stagedBatchChanges = originalBatchChanges && {
+        ...originalBatchChanges,
+        upsert: originalBatchChanges.upsert.map(row =>
+          String(row.id) === batchId ? {...row, status: "PARSING"} : row
+        ),
+      };
+      const initialChanges: DatabaseChanges = {...changes};
+      delete initialChanges.import_rows;
+      if (stagedBatchChanges) initialChanges.import_batches = stagedBatchChanges;
+      try {
+        if (Object.keys(initialChanges).some(key => key !== "import_rows" && !!initialChanges[key as TableName])) {
+          nextRevision = await applyChangeSet(nextRevision, initialChanges);
+        }
+        const chunkSize = 400;
+        for (let offset = 0; offset < stagedRows.length; offset += chunkSize) {
+          const chunk: DatabaseChanges = {
+            import_rows: {upsert: stagedRows.slice(offset, offset + chunkSize), remove: []},
+          };
+          // Unrelated user writes may advance the global revision between
+          // staging chunks. Rebase this idempotent row chunk on the latest
+          // revision instead of failing a valid import for an unrelated edit.
+          let staged = false;
+          for (let attempt = 0; attempt < 3 && !staged; attempt++) {
+            try {
+              nextRevision = await applyChangeSet(nextRevision, chunk);
+              staged = true;
+            } catch (error) {
+              if (!(error instanceof AemsError) || error.code !== "VERSION_CONFLICT" || attempt === 2) throw error;
+              const {data: latest, error: readError} = await readSnapshot();
+              if (readError || !latest?.tables || !Number.isSafeInteger(latest.revision)) throw error;
+              const persisted = await readTablesForChanges(latest as {tables: DatabaseRows}, chunk);
+              if (changesMatchPersistedState(chunk, persisted)) {
+                nextRevision = Number(latest.revision);
+                staged = true;
+              } else {
+                nextRevision = Number(latest.revision);
+              }
+            }
+          }
+        }
+        if (originalBatchChanges) {
+          const finalBatch = originalBatchChanges.upsert.find(row => String(row.id) === batchId);
+          if (finalBatch) {
+            nextRevision = await applyChangeSet(nextRevision, {
+              import_batches: {upsert: [{id: batchId, status: finalBatch.status}], remove: []},
+            });
+          }
+        }
       } catch (error) {
-        if (error instanceof AemsError) throw error;
-        // Fetch/network exceptions (including Cloudflare 520/5xx responses)
-        // are ambiguous: the database may have committed before the response failed.
-        commitError = error;
-      }
-
-      const payloadBytes = new TextEncoder().encode(JSON.stringify(changes)).byteLength;
-      const failure = reportDatabaseFailure("commit", commitError, {
-        revision,
-        payloadBytes,
-        changedTables: Object.keys(changes),
-        changedRowCounts: Object.fromEntries(Object.entries(changes).map(([table, value]) => [table, (value?.upsert.length ?? 0) + (value?.remove.length ?? 0)])),
-      });
-
-      // Verify after BOTH PostgREST errors and thrown transport exceptions.
-      // Never blindly repeat a commit whose response may have been lost.
-      try {
-        const {data: latest, error: readError} = await client.rpc("aems_read_state");
-        if (!readError && latest?.tables && Number.isSafeInteger(latest.revision)) {
-          const persisted = flattenDatabase(hydrateDatabase(latest.tables as DatabaseRows));
-          if (changesMatchPersistedState(changes, persisted)) return;
+        // Staging is intentionally resumable only by a fresh upload; never expose
+        // a partially persisted batch as READY. Best-effort mark it FAILED.
+        try {
+          const {data: latest} = await readSnapshot();
+          if (Number.isSafeInteger(latest?.revision)) {
+            await client.rpc("aems_apply_changes", {
+              p_revision: Number(latest.revision),
+              p_changes: {import_batches: {upsert: [{id: batchId, status: "FAILED", finished_at: new Date().toISOString()}], remove: []}},
+            });
+          }
+        } catch {
+          // Keep the original failure; a batch left PARSING remains non-committable.
         }
-      } catch {
-        // Preserve the original commit failure when verification is unavailable.
+        throw error;
       }
-      throw failure;
     },
   };
 }
 
+/** Small, direct read paths for import lists and paginated row previews.
+ * They intentionally avoid hydrating the entire AEMS snapshot (which includes
+ * every raw Excel row) for each page navigation.
+ */
+function createImportReadClient(): SupabaseClient {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) throw new AemsError("INTERNAL_ERROR", "Koneksi database belum dikonfigurasi.", 503);
+  return createClient(url, key, {
+    auth: {persistSession: false, autoRefreshToken: false},
+    global: {
+      fetch: (input, init) => {
+        const timeoutSignal = AbortSignal.timeout(30_000);
+        const signal = init?.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
+        return fetch(input, {...init, signal});
+      },
+    },
+  });
+}
+
+export async function listImportBatchSummaries(userId: string, canViewAll: boolean): Promise<Row[]> {
+  const client = createImportReadClient();
+  let query = client.from("import_batches").select("*").order("started_at", {ascending: false});
+  if (!canViewAll) query = query.eq("uploaded_by", userId);
+  const {data, error} = await query;
+  if (error) {
+    console.error("[AEMS_IMPORT_READ_FAILURE]", {operation: "list_batches", code: error.code, message: error.message});
+    throw new AemsError("INTERNAL_ERROR", "Riwayat import gagal dimuat. Silakan coba kembali.", 503);
+  }
+  return (data || []).map(batch => {
+    const summary = {...batch};
+    delete summary.rows;
+    return summary as Row;
+  });
+}
+
+export async function getImportBatchRowsForMutation(batchId: string): Promise<Row[]> {
+  const client = createImportReadClient();
+  const pageSize = 1000; // Supabase/PostgREST projects commonly cap responses at 1,000 rows.
+  const first = await client
+    .from("import_rows")
+    .select("*", {count: "exact"})
+    .eq("batch_id", batchId)
+    .order("row_number", {ascending: true})
+    .range(0, pageSize - 1);
+  if (first.error) {
+    console.error("[AEMS_IMPORT_READ_FAILURE]", {operation: "load_batch_for_mutation", code: first.error.code, message: first.error.message, batchId});
+    throw new AemsError("INTERNAL_ERROR", "Data baris batch gagal dimuat. Silakan coba kembali.", 503);
+  }
+  const total = first.count ?? (first.data || []).length;
+  const pages = Math.ceil(total / pageSize);
+  const remaining = await Promise.all(Array.from({length: Math.max(0, pages - 1)}, async (_, index) => {
+    const offset = (index + 1) * pageSize;
+    const {data, error} = await client
+      .from("import_rows")
+      .select("*")
+      .eq("batch_id", batchId)
+      .order("row_number", {ascending: true})
+      .range(offset, offset + pageSize - 1);
+    if (error) {
+      console.error("[AEMS_IMPORT_READ_FAILURE]", {operation: "load_batch_for_mutation_page", code: error.code, message: error.message, batchId, offset});
+      throw new AemsError("INTERNAL_ERROR", "Data baris batch gagal dimuat. Silakan coba kembali.", 503);
+    }
+    return data || [];
+  }));
+  return [...(first.data || []), ...remaining.flat()] as Row[];
+}
+
+export async function getImportBatchRowsPage(
+  batchId: string,
+  offset: number,
+  limit: number,
+): Promise<{batch: Row | null; rows: Row[]; total: number}> {
+  const client = createImportReadClient();
+  const {data: batch, error: batchError} = await client
+    .from("import_batches")
+    .select("*")
+    .eq("id", batchId)
+    .maybeSingle();
+  if (batchError) {
+    console.error("[AEMS_IMPORT_READ_FAILURE]", {operation: "get_batch", code: batchError.code, message: batchError.message});
+    throw new AemsError("INTERNAL_ERROR", "Detail batch import gagal dimuat. Silakan coba kembali.", 503);
+  }
+  if (!batch) return {batch: null, rows: [], total: 0};
+
+  const {data: rows, count, error} = await client
+    .from("import_rows")
+    .select("id,batch_id,row_number,display_key,key_norm,validation_status,errors,match_status,action,diff,base_row_version,result_status,result_message", {count: "exact"})
+    .eq("batch_id", batchId)
+    .order("row_number", {ascending: true})
+    .range(offset, offset + limit - 1);
+  if (error) {
+    console.error("[AEMS_IMPORT_READ_FAILURE]", {operation: "get_rows_page", code: error.code, message: error.message, batchId});
+    throw new AemsError("INTERNAL_ERROR", "Baris batch import gagal dimuat. Silakan coba kembali.", 503);
+  }
+  const batchSummary = {...batch} as Record<string, unknown>;
+  delete batchSummary.rows;
+  return {batch: batchSummary, rows: (rows || []) as Row[], total: count || 0};
+}
+
 /** A response is successful only after its complete database transaction commits. */
-export async function runPersistedOperation<T extends Response>(driver: PersistenceDriver, operation: () => Promise<T>, verifiedProfile?: Profile): Promise<T> {
+export async function runPersistedOperation<T extends Response>(
+  driver: PersistenceDriver,
+  operation: () => Promise<T>,
+  verifiedProfile?: Profile,
+  options?: {importBatchId?: string},
+): Promise<T> {
   const snapshot = await driver.read();
+  if (options?.importBatchId) {
+    const batchRows = await getImportBatchRowsForMutation(options.importBatchId);
+    snapshot.tables.import_rows = [
+      ...snapshot.tables.import_rows.filter(row => String(row.batch_id) !== options.importBatchId),
+      ...batchRows,
+    ];
+  }
   const state = hydrateDatabase(snapshot.tables);
   const before = structuredClone(flattenDatabase(state));
   const profile = verifiedProfile ? state.profiles.find(p => p.id === verifiedProfile.id) : undefined;
@@ -298,11 +577,36 @@ export async function runPersistedOperation<T extends Response>(driver: Persiste
     const response = await operation();
     if (response.ok) {
       const changes = databaseDiff(before, flattenDatabase(state));
-      if (Object.keys(changes).length) await driver.commit(snapshot.revision, changes);
+      if (Object.keys(changes).length) await driver.commit(snapshot.revision, changes, {importBatchId: options?.importBatchId, actorId: profile?.id});
     }
     response.headers.set("Cache-Control", "private, no-store");
     return response;
   });
+}
+
+export function withAemsImportBatchPersistence<Args extends unknown[]>(handler: (...args: Args) => Promise<Response>) {
+  return async (...args: Args): Promise<Response> => {
+    if (process.env.AEMS_STORAGE_MODE !== "supabase") {
+      if (process.env.VERCEL_ENV === "production") return Response.json({error: {code: "INTERNAL_ERROR", message: "Penyimpanan database belum dikonfigurasi."}}, {status: 503});
+      return handler(...args);
+    }
+    try {
+      const profile = await getCurrentProfile();
+      const context = args[1] as {params?: Promise<{id?: string}>} | undefined;
+      const params = await context?.params;
+      const importBatchId = params?.id;
+      if (!importBatchId) throw new AemsError("VALIDATION", "ID batch import tidak valid.", 400);
+      return await runPersistedOperation(
+        supabasePersistenceDriver(),
+        () => handler(...args),
+        profile,
+        {importBatchId},
+      );
+    } catch (error) {
+      const formatted = formatErrorResponse(error);
+      return Response.json(formatted.body, {status: formatted.status, headers: {"Cache-Control": "private, no-store"}});
+    }
+  };
 }
 
 export function withAemsPersistence<Args extends unknown[]>(handler: (...args: Args) => Promise<Response>) {

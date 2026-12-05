@@ -75,6 +75,8 @@ export function resetAemsState(): AemsDatabaseState {
   return globalForAems.__aemsState;
 }
 
+const auditNextIdByState = new WeakMap<AemsDatabaseState, number>();
+
 function appendAuditLog(
   state: AemsDatabaseState,
   actor: Profile,
@@ -87,10 +89,13 @@ function appendAuditLog(
   changedFields: string[],
   importBatchId: string | null = null,
 ): AuditLogRecord {
-  const nextId =
-    state.audit_logs.length > 0
-      ? Math.max(...state.audit_logs.map((a) => a.id)) + 1
-      : 1;
+  // Computing Math.max over the entire audit ledger for every imported asset
+  // made a large batch quadratic. Cache the next sequence per request state.
+  let nextId = auditNextIdByState.get(state);
+  if (nextId === undefined) {
+    nextId = state.audit_logs.reduce((max, item) => Math.max(max, item.id), 0) + 1;
+  }
+  auditNextIdByState.set(state, nextId + 1);
   const record: AuditLogRecord = {
     id: nextId,
     occurred_at: new Date().toISOString(),
@@ -109,7 +114,9 @@ function appendAuditLog(
     user_agent: "AEMS-Server/1.0",
     import_batch_id: importBatchId,
   };
-  state.audit_logs.unshift(record);
+  // Batch logs append to avoid O(n) array shifts for every imported row.
+  if (importBatchId) state.audit_logs.push(record);
+  else state.audit_logs.unshift(record);
   return record;
 }
 
@@ -471,6 +478,10 @@ export function createAsset(
     attributes?: Record<string, unknown>;
     source_type?: string;
     source_batch_id?: string | null;
+    /** Internal import fast-path index; avoids rescanning the full asset table per row. */
+    _assetIndex?: Map<string, Asset>;
+    /** Import batches append in O(1); normal UI-created assets retain newest-first ordering. */
+    _appendToEnd?: boolean;
   },
 ): Asset {
   if (!hasPermission(actor, "asset:write")) {
@@ -506,7 +517,8 @@ export function createAsset(
   }
 
   // BR-ID-02 & BR-ID-05: Unique across all assets including soft-deleted ones
-  const existing = state.assets.find(
+  const compositeKey = buildAssetCompositeKey(companyCode, input.sap_asset_no, subNo, normOpts);
+  const existing = input._assetIndex?.get(compositeKey) ?? state.assets.find(
     (a) =>
       normalizeKey(a.company_code) === companyCode &&
       a.asset_key_norm === assetKeyNorm &&
@@ -554,7 +566,9 @@ export function createAsset(
     delete_reason: null,
   };
 
-  state.assets.unshift(newAsset);
+  if (input._appendToEnd) state.assets.push(newAsset);
+  else state.assets.unshift(newAsset);
+  input._assetIndex?.set(compositeKey, newAsset);
   appendAuditLog(
     state,
     actor,
@@ -596,7 +610,8 @@ function validateMasterReferences(
 export function updateAsset(
   actor: Profile,
   assetId: string,
-  input: Partial<Asset> & { row_version: number; change_reason?: string },
+  input: Partial<Asset> & { row_version: number; change_reason?: string; _importBatchId?: string | null },
+  knownAsset?: Asset,
 ): Asset {
   if (!hasPermission(actor, "asset:write")) {
     throw new AemsError(
@@ -607,9 +622,9 @@ export function updateAsset(
   }
 
   const state = getAemsState();
-  const asset = state.assets.find(
-    (a) => a.id === assetId && a.deleted_at === null,
-  );
+  const asset = knownAsset?.id === assetId && knownAsset.deleted_at === null
+    ? knownAsset
+    : state.assets.find((a) => a.id === assetId && a.deleted_at === null);
   if (!asset) {
     throw new AemsError("NOT_FOUND", "Data aset tidak ditemukan.", 404);
   }
@@ -749,6 +764,7 @@ export function updateAsset(
       oldValues,
       newValues,
       changedFields,
+      input._importBatchId ?? null,
     );
   }
 
@@ -2335,6 +2351,15 @@ export function createAndValidateImportBatch(
 
   const stagedRows: ImportRowRecord[] = [];
   const seenKeysInFile = new Map<string, number>();
+  // Index existing assets once. A linear scan for every workbook row becomes
+  // quadratic on large SAP exports (16k rows can otherwise mean hundreds of
+  // millions of comparisons).
+  const existingAssetsByCompositeKey = new Map(
+    state.assets.map((asset) => [
+      buildAssetCompositeKey(asset.company_code, asset.sap_asset_no, asset.sap_sub_no, normOpts),
+      asset,
+    ]),
+  );
 
   // For MAPPING imports, also track parent graph within the file to detect intra-file cycles (BR-IM-09)
   const fileMappingEdges = new Map<string, string>(); // childEqNorm -> parentEqNorm
@@ -2540,15 +2565,7 @@ export function createAndValidateImportBatch(
       }
 
       if (errors.length === 0) {
-        const existingAsset = state.assets.find(
-          (a) =>
-            buildAssetCompositeKey(
-              a.company_code,
-              a.sap_asset_no,
-              a.sap_sub_no,
-              normOpts,
-            ) === keyNorm,
-        );
+        const existingAsset = existingAssetsByCompositeKey.get(keyNorm);
         if (existingAsset) {
           baseRowVersion = existingAsset.row_version;
           // Compare mapped fields against existingAsset (A-08: blank cells do not overwrite unless configured)
@@ -3162,6 +3179,7 @@ export function commitImportBatch(
     audit_logs: state.audit_logs,
   });
 
+  const batchAuditStart = state.audit_logs.length;
   let insertedCount = batch.inserted_count || 0;
   let replacedCount = batch.replaced_count || 0;
   let skippedCount = batch.skipped_count || 0;
@@ -3192,6 +3210,13 @@ export function commitImportBatch(
         padNumeric: state.app_settings.normalization.pad_numeric_sap_asset,
         padLength: state.app_settings.normalization.sap_asset_pad_length,
       };
+      const assetsByCompositeKey = new Map(
+        state.assets.map((asset) => [
+          buildAssetCompositeKey(asset.company_code, asset.sap_asset_no, asset.sap_sub_no, normOpts),
+          asset,
+        ]),
+      );
+      const importedAssetsStart = state.assets.length;
 
       for (const row of rows) {
         // Rows committed by an earlier PARTIAL run are immutable in a retry.
@@ -3230,15 +3255,7 @@ export function commitImportBatch(
           normOpts,
         );
 
-        const existing = state.assets.find(
-          (a) =>
-            buildAssetCompositeKey(
-              a.company_code,
-              a.sap_asset_no,
-              a.sap_sub_no,
-              normOpts,
-            ) === keyNorm,
-        );
+        const existing = assetsByCompositeKey.get(keyNorm);
 
         if (!existing) {
           createAsset(actor, {
@@ -3264,6 +3281,8 @@ export function commitImportBatch(
               (m.status as "ACTIVE" | "INACTIVE" | "DISPOSED") || "ACTIVE",
             source_type: "EXCEL",
             source_batch_id: batch.id,
+            _assetIndex: assetsByCompositeKey,
+            _appendToEnd: true,
           });
           row.result_status = "INSERTED";
           row.result_message = "Berhasil ditambahkan";
@@ -3285,8 +3304,9 @@ export function commitImportBatch(
           }
 
           // BR-IM-03 & A-08: Replace only updates mapped non-blank fields; never touches children/relationships
-          const patch: Partial<Asset> & { row_version: number } = {
+          const patch: Partial<Asset> & { row_version: number; _importBatchId: string } = {
             row_version: existing.row_version,
+            _importBatchId: batch.id,
           };
           if (m.name && String(m.name).trim() !== "")
             patch.name = String(m.name).trim();
@@ -3318,12 +3338,16 @@ export function commitImportBatch(
           )
             patch.acquisition_value = Number(m.acquisition_value);
 
-          updateAsset(actor, existing.id, patch);
+          updateAsset(actor, existing.id, patch, existing);
           row.result_status = "REPLACED";
           row.result_message = "Berhasil diperbarui (Replace)";
           replacedCount++;
         }
       }
+      // Restore the existing newest-first list order in one O(n) operation
+      // after batch creation; per-row unshift would make 16k imports quadratic.
+      const newlyImportedAssets = state.assets.splice(importedAssetsStart);
+      if (newlyImportedAssets.length) state.assets.unshift(...newlyImportedAssets.reverse());
     } else if (batch.import_type === "EQUIPMENT_MASTER") {
       for (const row of rows) {
         if (row.validation_status === "INVALID") {
@@ -3498,6 +3522,11 @@ export function commitImportBatch(
       batch.id,
     );
 
+    // Batch entries were appended during the loop for O(1) writes. Move the
+    // complete group to the front once to retain the newest-first audit view.
+    const batchAuditEntries = state.audit_logs.splice(batchAuditStart);
+    if (batchAuditEntries.length) state.audit_logs.unshift(...batchAuditEntries.reverse());
+
     return batch;
   } catch (err) {
     // Rollback entire transaction in ATOMIC mode
@@ -3510,6 +3539,7 @@ export function commitImportBatch(
     state.mapping_change_requests = parsed.mapping_change_requests;
     state.mapping_history = parsed.mapping_history;
     state.audit_logs = parsed.audit_logs;
+    auditNextIdByState.delete(state);
 
     batch.status = "FAILED";
     batch.failed_count = (batch.rows || []).filter(
