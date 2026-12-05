@@ -13,6 +13,7 @@ export default function AuditTrailPage() {
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -38,11 +39,11 @@ export default function AuditTrailPage() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [entityType, page]);
+  }, [entityType, page, reload]);
 
   return (
     <div className="space-y-6">
-      {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error} <button onClick={() => setPage(p => p)} className="ml-2 underline">Coba kembali</button></div>}
+      {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error} <button onClick={() => setReload(n => n + 1)} className="ml-2 underline">Coba kembali</button></div>}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2 text-[#1A3263]">
