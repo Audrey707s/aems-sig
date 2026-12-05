@@ -6,21 +6,28 @@ import { getCurrentProfile } from "@/lib/auth/session";
 import { getAemsState, manageUserProfile } from "@/lib/db/store";
 import { AemsError, formatErrorResponse } from "@/lib/utils/errors";
 import { hasPermission } from "@/lib/permissions/rbac";
+import { createClient } from "@supabase/supabase-js";
 
 async function handleGET() {
   try {
     const profile = await getCurrentProfile();
     if (!hasPermission(profile, "users:manage")) {
-      throw new AemsError(
-        "FORBIDDEN",
-        "Hanya Administrator yang memiliki wewenang melihat daftar manajemen pengguna.",
-        403,
-      );
+      throw new AemsError("FORBIDDEN", "Hanya Administrator yang memiliki wewenang melihat daftar manajemen pengguna.", 403);
     }
-    const state = getAemsState();
-    const users = state.profiles.filter(p => process.env.AEMS_STORAGE_MODE !== "supabase" || p.email_verified_at);
+    let users;
+    if (process.env.AEMS_STORAGE_MODE === "supabase") {
+      const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      if (!url || !key) throw new AemsError("INTERNAL_ERROR", "Koneksi database belum dikonfigurasi.", 503);
+      const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+      const result = await db.from("profiles").select("*").not("email_verified_at", "is", null).order("full_name");
+      if (result.error) throw new AemsError("INTERNAL_ERROR", "Daftar pengguna gagal dimuat. Silakan coba kembali.", 503);
+      users = result.data || [];
+    } else {
+      users = getAemsState().profiles;
+    }
     const notifications = await listAccountNotifications();
-    return NextResponse.json({ data: users, notifications, email_configured: isAccountEmailConfigured() });
+    return NextResponse.json({ data: users, notifications, email_configured: isAccountEmailConfigured() }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (err) {
     const formatted = formatErrorResponse(err);
     return NextResponse.json(formatted.body, { status: formatted.status });
@@ -44,11 +51,7 @@ async function handlePOST(req: NextRequest) {
       })
       .safeParse(await req.json());
     if (!parsed.success)
-      throw new AemsError(
-        "VALIDATION",
-        "Data pengguna atau jenis akun tidak valid.",
-        400,
-      );
+      throw new AemsError("VALIDATION", "Data pengguna atau jenis akun tidak valid.", 400);
     const body = parsed.data;
     const updated = manageUserProfile(profile, {
       id: body.id,
@@ -68,8 +71,7 @@ async function handlePOST(req: NextRequest) {
   }
 }
 
-export const GET = withAemsPersistence(handleGET);
-
+export const GET = handleGET;
 const saveUser = withAemsPersistence(handlePOST);
 export async function POST(req: NextRequest) {
   const response = await saveUser(req);
