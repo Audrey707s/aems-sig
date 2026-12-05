@@ -6,6 +6,9 @@ import { createAsset, getAemsState, getEnrichedAssets } from "@/lib/db/store";
 import { AemsError, formatErrorResponse } from "@/lib/utils/errors";
 import { createAssetSchema } from "@/lib/utils/schemas";
 
+// The asset snapshot is larger after bulk import; allow the bounded database read to finish.
+export const maxDuration = 60;
+
 async function handleGET(req: NextRequest) {
   try {
     const profile = await getCurrentProfile();
