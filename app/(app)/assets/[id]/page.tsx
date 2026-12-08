@@ -1,5 +1,6 @@
 "use client";
 
+import { formatNumber } from "@/lib/utils/format-number";
 import React, { useEffect, useState, useCallback } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -23,6 +24,15 @@ export default function AssetDetailPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState("");
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [showConvertModal, setShowConvertModal] = useState(false);
+  const [converting, setConverting] = useState(false);
+  const [convertForm, setConvertForm] = useState({
+    equipment_no: "",
+    kind: "OTHER",
+    parent_asset_no: "",
+    parent_sub_no: "0000",
+    reason: "Koreksi klasifikasi master data: aset sebenarnya merupakan equipment.",
+  });
   const [editing, setEditing] = useState(searchParams.get("edit") === "1");
 
   const loadData = useCallback(async () => {
@@ -30,19 +40,11 @@ export default function AssetDetailPage() {
     setDetail(null);
     setErrorMsg(null);
     try {
-      const [resAsset, resTree] = await Promise.all([
-        fetch(`/api/v1/assets/${params.id}`),
-        fetch(`/api/v1/assets/${params.id}/tree`),
-      ]);
+      const resAsset = await fetch(`/api/v1/assets/${params.id}`, { cache: "no-store" });
       const jsonAsset = await resAsset.json();
-      const jsonTree = await resTree.json();
-      if (!resAsset.ok || !resTree.ok) throw new Error(jsonAsset.error?.message || jsonTree.error?.message || "Detail aset gagal dimuat.");
-      if (jsonAsset.data) {
-        setDetail(jsonAsset.data);
-      }
-      if (jsonTree.data) {
-        setTree(jsonTree.data);
-      }
+      if (!resAsset.ok) throw new Error(jsonAsset.error?.message || "Detail aset gagal dimuat.");
+      if (jsonAsset.data) setDetail(jsonAsset.data);
+      if (jsonAsset.tree) setTree(jsonAsset.tree);
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : "Periksa koneksi dan coba kembali.");
     } finally {
@@ -68,6 +70,26 @@ export default function AssetDetailPage() {
       return;
     }
     router.push("/assets");
+  };
+
+  const handleConvert = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (converting) return;
+    setConverting(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/v1/assets/${params.id}/convert`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(convertForm),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || "Konversi aset menjadi equipment gagal.");
+      router.push(`/equipment/${json.data.equipment_id}`);
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : "Konversi gagal. Periksa koneksi dan coba kembali.");
+      setConverting(false);
+    }
   };
 
   if (!loading && !detail) return <div role="alert" className="space-y-4 rounded-xl border bg-white p-6">
@@ -114,6 +136,26 @@ export default function AssetDetailPage() {
             <GitBranch className="w-3.5 h-3.5 text-[#547792]" />
             <span>Ajukan Mapping</span>
           </Link>
+          {can("asset:write") && can("equipment:write") && (
+            <button
+              type="button"
+              onClick={() => {
+                setErrorMsg(null);
+                setConvertForm({
+                  equipment_no: "",
+                  kind: "OTHER",
+                  parent_asset_no: "",
+                  parent_sub_no: "0000",
+                  reason: "Koreksi klasifikasi master data: aset sebenarnya merupakan equipment.",
+                });
+                setShowConvertModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#547792]/40 bg-white text-xs font-bold text-[#1A3263]"
+            >
+              <GitBranch className="w-3.5 h-3.5" />
+              <span>Konversi ke Equipment</span>
+            </button>
+          )}
           {can("asset:write") && (
             <>
               <button
@@ -195,7 +237,7 @@ export default function AssetDetailPage() {
         <div className="lg:col-span-2 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-[#1A3263]">
-              Struktur Hierarki Aset &amp; Equipment ({direct_equipment.length} Level-1)
+              Struktur Hierarki Aset &amp; Equipment ({formatNumber(direct_equipment.length)} Level-1)
             </h2>
           </div>
           {tree ? (
@@ -258,6 +300,53 @@ export default function AssetDetailPage() {
           </div>
         </div>
       </div>
+
+      {showConvertModal && (
+        <div className="fixed inset-0 z-50 bg-[#1A3263]/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <form onSubmit={handleConvert} className="bg-white rounded-2xl max-w-xl w-full max-h-[calc(100dvh-2rem)] overflow-y-auto p-6 shadow-xl border border-[#E8E2DB] space-y-4 text-xs">
+            <div className="border-b border-[#E8E2DB] pb-3">
+              <h2 className="text-base font-bold text-[#1A3263]">Konversi Aset menjadi Equipment</h2>
+              <p className="mt-1 text-[#547792]">Data sumber: {asset.sap_asset_no}/{asset.sap_sub_no} · {asset.name}</p>
+            </div>
+            <div>
+              <label className="block font-semibold text-[#1A3263] mb-1">Nomor Equipment *</label>
+              <input required value={convertForm.equipment_no} onChange={e => setConvertForm(v => ({...v,equipment_no:e.target.value}))} className="w-full rounded-lg border border-[#E8E2DB] px-3 py-2" placeholder="Masukkan nomor equipment resmi" />
+            </div>
+            <div>
+              <label className="block font-semibold text-[#1A3263] mb-1">Jenis Equipment *</label>
+              <select value={convertForm.kind} onChange={e => setConvertForm(v => ({...v,kind:e.target.value}))} className="w-full rounded-lg border border-[#E8E2DB] px-3 py-2 bg-white">
+                <option value="WHOLE_UNIT">Perangkat Utuh</option>
+                <option value="COMPONENT">Komponen</option>
+                <option value="OTHER">Lainnya</option>
+              </select>
+            </div>
+            <div className="rounded-lg border border-[#E8E2DB] bg-[#F6F4F0] p-3 space-y-2">
+              <p className="font-bold text-[#1A3263]">Penempatan Equipment</p>
+              <p className="text-[#547792]">Kosongkan nomor aset induk untuk membuat equipment mandiri. Isi nomor SAP induk jika equipment merupakan bagian dari aset lain.</p>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="font-semibold text-[#1A3263]">No. Aset SAP Induk (opsional)
+                  <input value={convertForm.parent_asset_no} onChange={e => setConvertForm(v => ({...v,parent_asset_no:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#E8E2DB] px-3 py-2" placeholder="Contoh: 190000012345" />
+                </label>
+                <label className="font-semibold text-[#1A3263]">Sub-aset SAP
+                  <input value={convertForm.parent_sub_no} onChange={e => setConvertForm(v => ({...v,parent_sub_no:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#E8E2DB] px-3 py-2" placeholder="0000" />
+                </label>
+              </div>
+              <p className="text-[11px] text-[#547792]">Aset induk harus berbeda dari aset sumber dan masih aktif.</p>
+            </div>
+            <div>
+              <label className="block font-semibold text-[#1A3263] mb-1">Alasan Konversi *</label>
+              <textarea required minLength={3} rows={2} value={convertForm.reason} onChange={e => setConvertForm(v => ({...v,reason:e.target.value}))} className="w-full rounded-lg border border-[#E8E2DB] px-3 py-2" />
+            </div>
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">
+              Konversi akan menonaktifkan record Aset SAP sumber, membuat record Equipment baru, memindahkan spesifikasi ke Equipment, dan menyimpan referensi data asal untuk audit. Konversi ditolak bila aset sumber masih memiliki equipment aktif.
+            </div>
+            <div className="flex justify-end gap-2 border-t border-[#E8E2DB] pt-3">
+              <button type="button" disabled={converting} onClick={() => setShowConvertModal(false)} className="rounded-lg border border-[#E8E2DB] px-4 py-2 font-semibold text-[#547792]">Batal</button>
+              <button type="submit" disabled={converting} className="rounded-lg bg-[#1A3263] px-4 py-2 font-bold text-white disabled:opacity-50">{converting ? "Memproses..." : "Konversi Sekarang"}</button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Delete Modal */}
       {showDeleteModal && (

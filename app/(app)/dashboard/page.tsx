@@ -27,6 +27,7 @@ import {
 import { PagedPanelList, PanelPagination } from "@/components/dashboard/PanelPagination";
 import { useAuth } from "@/components/ui/AppShell";
 import { readDashboardFilters, type DashboardData } from "@/lib/dashboard";
+import { formatNumber } from "@/lib/utils/format-number";
 const cards = [
   { id: "assets", label: "Total Aset SAP", icon: Box },
   { id: "equipment", label: "Total Equipment", icon: Cpu },
@@ -291,7 +292,7 @@ export default function Dashboard() {
             </div>
             <div className="flex items-center justify-between">
               <span className="text-3xl font-bold tabular-nums text-[#1A3263]">
-                {!data ? "—" : data.kpis[c.id]}
+                {!data ? "—" : formatNumber(data.kpis[c.id])}
               </span>
               <ArrowUpRight
                 size={15}
@@ -337,7 +338,7 @@ export default function Dashboard() {
                       >
                         <span className="mb-2 flex justify-between gap-3 text-xs">
                           <span>{c.name}</span>
-                          <strong>{c.count}</strong>
+                          <strong>{formatNumber(c.count)}</strong>
                         </span>
                         <span className="block h-2 overflow-hidden rounded-full bg-slate-100">
                           <span
@@ -369,7 +370,7 @@ export default function Dashboard() {
                   >
                     <div className="grid h-24 w-24 content-center rounded-full bg-white text-center">
                       <strong className="text-2xl tabular-nums">
-                        {data.kpis.equipment}
+                        {formatNumber(data.kpis.equipment)}
                       </strong>
                       <span className="text-[10px] text-slate-500">
                         Equipment
@@ -396,7 +397,7 @@ export default function Dashboard() {
                           />
                           {human(c.id)}
                         </span>
-                        <strong>{c.count}</strong>
+                        <strong>{formatNumber(c.count)}</strong>
                       </button>
                     ))}
                   </div>
@@ -434,10 +435,10 @@ export default function Dashboard() {
                         <span className="font-medium">{l.name}</span>
                         <span className="flex shrink-0 gap-2">
                           <span className="aems-badge rounded bg-[#e8eef7] px-2 py-1">
-                            {l.assets} aset
+                            {formatNumber(l.assets)} aset
                           </span>
                           <span className="aems-badge rounded bg-slate-100 px-2 py-1">
-                            {l.equipment} eqp
+                            {formatNumber(l.equipment)} eqp
                           </span>
                         </span>
                       </button>
@@ -458,7 +459,7 @@ export default function Dashboard() {
                     aria-live="polite"
                     className="aems-badge rounded-full bg-[#e8eef7] px-2.5 py-1 text-xs tabular-nums"
                   >
-                    {data.pagination.total}
+                    {formatNumber(data.pagination.total)}
                   </span>
                 </h2>
                 <span className="text-xs text-slate-500">
@@ -568,7 +569,7 @@ export default function Dashboard() {
               <footer className="flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3 text-xs text-slate-500">
                 <span>
                   Halaman {data.pagination.page} dari{" "}
-                  {data.pagination.total_pages} · {data.pagination.total} data
+                  {formatNumber(data.pagination.total_pages)} · {formatNumber(data.pagination.total)} data
                 </span>
                 <div className="flex gap-2">
                   <button

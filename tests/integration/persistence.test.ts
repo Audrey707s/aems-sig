@@ -1,5 +1,5 @@
 import { saveReference } from "@/lib/db/references";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createInitialSeedState } from "@/lib/db/seed-data";
 import { aemsRequestState } from "@/lib/db/context";
 import {
@@ -169,8 +169,13 @@ describe("Persistent request repository", () => {
   });
 
   it("never substitutes seed data when a persistent request context is missing", () => {
-    process.env.AEMS_STORAGE_MODE = "supabase";
-    expect(() => getAemsState()).toThrow();
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("AEMS_STORAGE_MODE", "supabase");
+    try {
+      expect(() => getAemsState()).toThrow();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("does not fill an empty database with sample assets", () => {
