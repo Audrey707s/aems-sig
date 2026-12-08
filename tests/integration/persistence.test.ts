@@ -169,8 +169,18 @@ describe("Persistent request repository", () => {
   });
 
   it("never substitutes seed data when a persistent request context is missing", () => {
+    const previousNodeEnv = process.env.NODE_ENV;
+    const previousStorageMode = process.env.AEMS_STORAGE_MODE;
+    process.env.NODE_ENV = "production";
     process.env.AEMS_STORAGE_MODE = "supabase";
-    expect(() => getAemsState()).toThrow();
+    try {
+      expect(() => getAemsState()).toThrow();
+    } finally {
+      if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previousNodeEnv;
+      if (previousStorageMode === undefined) delete process.env.AEMS_STORAGE_MODE;
+      else process.env.AEMS_STORAGE_MODE = previousStorageMode;
+    }
   });
 
   it("does not fill an empty database with sample assets", () => {
