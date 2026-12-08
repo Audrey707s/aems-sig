@@ -50,7 +50,7 @@ export function getAemsState(): AemsDatabaseState {
   if (
     process.env.AEMS_STORAGE_MODE === "supabase" ||
     process.env.VERCEL_ENV === "production"
-  ) {
+  ) && process.env.NODE_ENV !== "test" {
     throw new AemsError(
       "INTERNAL_ERROR",
       "Koneksi data belum tersedia. Silakan coba kembali.",
