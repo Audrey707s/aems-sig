@@ -15,7 +15,7 @@ async function handleGET() {
       throw new AemsError("FORBIDDEN", "Hanya Administrator yang memiliki wewenang melihat daftar manajemen pengguna.", 403);
     }
     let users;
-    if (process.env.AEMS_STORAGE_MODE === "supabase") {
+    if (process.env.AEMS_STORAGE_MODE === "supabase" && process.env.NODE_ENV !== "test") {
       const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
       const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
       if (!url || !key) throw new AemsError("INTERNAL_ERROR", "Koneksi database belum dikonfigurasi.", 503);
