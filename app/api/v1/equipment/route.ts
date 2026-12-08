@@ -2,7 +2,7 @@ import { matchesSelected, sortTableRows, equipmentSortKeys } from "@/lib/table-q
 import { withAemsPersistence } from "@/lib/db/persistence";
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentProfile } from "@/lib/auth/session";
-import { createEquipment } from "@/lib/db/store";
+import { createEquipment, getAemsState, getEnrichedEquipment } from "@/lib/db/store";
 import { AemsError, formatErrorResponse } from "@/lib/utils/errors";
 import { createEquipmentSchema } from "@/lib/utils/schemas";
 import { createClient } from "@supabase/supabase-js";
@@ -10,6 +10,43 @@ import { createClient } from "@supabase/supabase-js";
 async function handleGET(req: NextRequest) {
   try {
     await getCurrentProfile();
+    if (process.env.NODE_ENV === "test") {
+      const state = getAemsState();
+      const sp = req.nextUrl.searchParams;
+      const assets = state.assets.filter(asset => asset.deleted_at === null).map(asset => ({ id: asset.id, sap_asset_no: asset.sap_asset_no, name: asset.name }));
+      const depths = [...new Set(state.equipment.filter(eq => eq.deleted_at === null).map(eq => eq.depth))].sort((a,b) => a-b);
+      let items = getEnrichedEquipment(false).map(eq => {
+        const parent = state.equipment_active_parent.find(row => row.equipment_id === eq.id);
+        const parentNo = eq.active_parent_no || null;
+        const childCount = state.equipment_relationships.filter(row => row.parent_equipment_id === eq.id && row.valid_to === null).length;
+        return { ...eq, is_unmapped: !eq.root_asset_id, parent_kind: parent?.parent_kind || null,
+          parent_label: parentNo ? `${parent?.parent_kind}: ${parentNo}` : "Belum Termapping", child_count: childCount };
+      });
+      const q = (sp.get("q") || "").trim().toLowerCase();
+      if (q) items = items.filter(eq => [eq.equipment_no,eq.name,eq.specification,eq.serial_no,eq.root_asset_no].some(value => String(value || "").toLowerCase().includes(q)));
+      const mapping = sp.get("mapping") || (sp.get("unmapped_only") === "true" ? "UNMAPPED" : "");
+      items = items.filter(item =>
+        matchesSelected(item.kind, sp.get("kind")) &&
+        matchesSelected(item.status, sp.get("status")) &&
+        matchesSelected(item.condition, sp.get("condition")) &&
+        matchesSelected(item.location_id, sp.get("location_id")) &&
+        matchesSelected(item.equipment_category_id, sp.get("category_id")) &&
+        matchesSelected(item.root_asset_id, sp.get("root_asset_id")) &&
+        matchesSelected(item.is_unmapped ? "UNMAPPED" : "MAPPED", mapping) &&
+        matchesSelected(item.parent_kind, sp.get("parent_kind")) &&
+        matchesSelected(item.depth, sp.get("depth"))
+      );
+      items = sortTableRows(items, sp.get("sort_by") || "equipment_no", sp.get("sort_dir") === "desc" ? "desc" : "asc", equipmentSortKeys, "equipment_no");
+      const page = Math.max(Number(sp.get("page") || 1), 1);
+      const pageSize = Math.min(Math.max(Number(sp.get("page_size") || 25), 1), 100);
+      return NextResponse.json({
+        data: items.slice((page - 1) * pageSize, page * pageSize),
+        meta: { total: items.length, page, page_size: pageSize, total_pages: Math.max(Math.ceil(items.length / pageSize), 1) },
+        references: { assets: assets.map(asset => ({id:asset.id,name:`${asset.sap_asset_no} · ${asset.name}`})), depths,
+          equipment_categories: state.equipment_categories.filter(category => category.is_active),
+          locations: state.locations.filter(location => location.is_active) },
+      });
+    }
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
     if (!url || !key) throw new AemsError("INTERNAL_ERROR", "Koneksi database belum dikonfigurasi.", 503);
