@@ -31,19 +31,11 @@ export default function AssetDetailPage() {
     setDetail(null);
     setErrorMsg(null);
     try {
-      const [resAsset, resTree] = await Promise.all([
-        fetch(`/api/v1/assets/${params.id}`),
-        fetch(`/api/v1/assets/${params.id}/tree`),
-      ]);
+      const resAsset = await fetch(`/api/v1/assets/${params.id}`, { cache: "no-store" });
       const jsonAsset = await resAsset.json();
-      const jsonTree = await resTree.json();
-      if (!resAsset.ok || !resTree.ok) throw new Error(jsonAsset.error?.message || jsonTree.error?.message || "Detail aset gagal dimuat.");
-      if (jsonAsset.data) {
-        setDetail(jsonAsset.data);
-      }
-      if (jsonTree.data) {
-        setTree(jsonTree.data);
-      }
+      if (!resAsset.ok) throw new Error(jsonAsset.error?.message || "Detail aset gagal dimuat.");
+      if (jsonAsset.data) setDetail(jsonAsset.data);
+      if (jsonAsset.tree) setTree(jsonAsset.tree);
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : "Periksa koneksi dan coba kembali.");
     } finally {
