@@ -81,13 +81,13 @@ async function handleGET(req: NextRequest, context: { params: Promise<{ id: stri
       visited.add(eqId);
       const eq = equipmentById.get(eqId);
       if (!eq) return null;
-      const children = (linksByParent.get(eqId) || []).map(rel => buildNode(rel.child_equipment_id, depth + 1, new Set(visited))).filter(Boolean);
+      const children = (linksByParent.get(eqId) || []).map(rel => buildNode(rel.child_equipment_id, depth + 1, new Set(visited))).filter((node): node is TreeNode => node !== null);
       return { id: eq.id, equipment_no: eq.equipment_no, name: eq.name, kind: eq.kind, status: eq.status,
         condition: eq.condition, serial_no: eq.serial_no, depth,
         descendant_count: children.reduce((n: number, child: TreeNode) => n + 1 + child.descendant_count, 0),
         spec_items: specsByEquipment.get(eq.id) || [], children };
     };
-    const tree = directLinks.map(link => buildNode(link.equipment_id, 1)).filter(Boolean);
+    const tree = directLinks.map(link => buildNode(link.equipment_id, 1)).filter((node): node is TreeNode => node !== null);
     const mapHierarchy = (node: TreeNode): HierarchyResponseNode => ({
       id: node.id, type: "EQUIPMENT", code: node.equipment_no, name: node.name,
       kind: node.kind, status: node.status, condition: node.condition, depth: node.depth,
