@@ -24,7 +24,7 @@ async function handleGET() {
       if (result.error) throw new AemsError("INTERNAL_ERROR", "Daftar pengguna gagal dimuat. Silakan coba kembali.", 503);
       users = result.data || [];
     } else {
-      users = getAemsState().profiles;
+      users = getAemsState().profiles.filter(user => !!user.email_verified_at);
     }
     const notifications = await listAccountNotifications();
     return NextResponse.json({ data: users, notifications, email_configured: isAccountEmailConfigured() }, { headers: { "Cache-Control": "private, no-store" } });
