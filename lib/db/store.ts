@@ -48,9 +48,10 @@ export function getAemsState(): AemsDatabaseState {
   const request = aemsRequestState.getStore();
   if (request) return request.state;
   if (
-    process.env.AEMS_STORAGE_MODE === "supabase" ||
-    process.env.VERCEL_ENV === "production"
-  ) && process.env.NODE_ENV !== "test" {
+    (process.env.AEMS_STORAGE_MODE === "supabase" ||
+      process.env.VERCEL_ENV === "production") &&
+    process.env.NODE_ENV !== "test"
+  ) {
     throw new AemsError(
       "INTERNAL_ERROR",
       "Koneksi data belum tersedia. Silakan coba kembali.",
