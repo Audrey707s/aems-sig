@@ -1,5 +1,5 @@
 import { saveReference } from "@/lib/db/references";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createInitialSeedState } from "@/lib/db/seed-data";
 import { aemsRequestState } from "@/lib/db/context";
 import {
