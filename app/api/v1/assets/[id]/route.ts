@@ -93,6 +93,7 @@ async function handleGET(req: NextRequest, context: { params: Promise<{ id: stri
       kind: node.kind, status: node.status, condition: node.condition, depth: node.depth,
       specs: node.spec_items, children: node.children.map(mapHierarchy),
     });
+    const assetSpecs = (specRes.data || []) as Record<string, unknown>[];
     const root = { id: asset.id, type: "ASSET", code: asset.sap_asset_no, name: asset.name,
       status: asset.status, depth: 0, specs: assetSpecs, children: tree.map(mapHierarchy) };
     const categories = (categoryRes.data || []) as Array<{ id: string; name: string }>;
@@ -102,7 +103,6 @@ async function handleGET(req: NextRequest, context: { params: Promise<{ id: stri
       category_name: categories.find(x => x.id === asset.asset_category_id)?.name || "-",
       location_name: locations.find(x => x.id === asset.location_id)?.name || "-" };
     const history = historyRes.data || [], auditLogs = auditRes.data || [];
-    const assetSpecs = (specRes.data || []) as Record<string, unknown>[];
     return NextResponse.json({ data: { ...enrichedAsset, asset: enrichedAsset,
       references: { categories, locations }, category_name: enrichedAsset.category_name,
       location_name: enrichedAsset.location_name, direct_equipment: tree,
