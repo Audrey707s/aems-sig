@@ -473,6 +473,7 @@ export default function ImportWorkspace({ type }: { type: ImportType }) {
                 <tr>
                   <th className="py-2.5 px-3 font-bold">Baris</th>
                   <th className="py-2.5 px-3 font-bold">Business Key</th>
+                  <th className="py-2.5 px-3 font-bold">Data Excel</th>
                   <th className="py-2.5 px-3 font-bold">Validasi</th>
                   <th className="py-2.5 px-3 font-bold">Status Kecocokan</th>
                   <th className="py-2.5 px-3 font-bold">Keputusan Duplikat</th>
@@ -488,6 +489,16 @@ export default function ImportWorkspace({ type }: { type: ImportType }) {
                     </td>
                     <td className="py-2.5 px-3 font-mono font-bold text-[#1A3263]">
                       {r.display_key}
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <details className="min-w-[140px]">
+                        <summary className="cursor-pointer font-semibold text-[#1A3263] underline decoration-dotted">
+                          Lihat data baris
+                        </summary>
+                        <pre className="mt-2 max-h-64 max-w-[480px] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[#E8E2DB] bg-[#F6F4F0] p-3 text-[11px] font-normal text-[#334155]">
+                          {JSON.stringify(r.raw_data || r.mapped_data || {}, null, 2)}
+                        </pre>
+                      </details>
                     </td>
                     <td className="py-2.5 px-3">
                       <span
