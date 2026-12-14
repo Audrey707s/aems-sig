@@ -568,7 +568,7 @@ export async function getImportBatchRowsPage(
 
   const {data: rows, count, error} = await client
     .from("import_rows")
-    .select("id,batch_id,row_number,display_key,key_norm,validation_status,errors,match_status,action,diff,base_row_version,result_status,result_message", {count: "exact"})
+    .select("id,batch_id,row_number,raw_data,mapped_data,display_key,key_norm,validation_status,errors,match_status,action,diff,base_row_version,result_status,result_message", {count: "exact"})
     .eq("batch_id", batchId)
     .order("row_number", {ascending: true})
     .range(offset, offset + limit - 1);
