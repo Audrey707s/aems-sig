@@ -18,6 +18,7 @@ export type DatabaseChanges = Partial<Record<TableName, { upsert: Row[]; remove:
 export interface DatabaseSnapshot { revision: number; tables: DatabaseRows }
 export interface PersistenceDriver {
   read(): Promise<DatabaseSnapshot>;
+  readImport?(): Promise<DatabaseSnapshot>;
   commit(revision: number, changes: DatabaseChanges, context?: {importBatchId?: string; actorId?: string}): Promise<void>;
 }
 const keyFor = (table: TableName) => table === "app_settings" ? "key" : table === "equipment_active_parent" ? "equipment_id" : "id";
@@ -270,6 +271,8 @@ export function supabasePersistenceDriver(): PersistenceDriver {
     return light;
   };
 
+  const readImportSnapshot = async () => client.rpc("aems_read_import_state");
+
   const readTablesForChanges = async (latest: {tables: DatabaseRows}, changeSet: DatabaseChanges) => {
     const batchIds = [...new Set((changeSet.import_rows?.upsert ?? [])
       .map(row => String(row.batch_id || ""))
@@ -288,6 +291,17 @@ export function supabasePersistenceDriver(): PersistenceDriver {
   };
 
   return {
+    async readImport() {
+      try {
+        const {data, error} = await readImportSnapshot();
+        if (error) throw reportDatabaseFailure("read", error, {strategy: "import_snapshot"});
+        if (!data || !Number.isSafeInteger(data.revision)) throw reportDatabaseFailure("read", new Error("aems_read_import_state returned an invalid snapshot"));
+        return data as DatabaseSnapshot;
+      } catch (error) {
+        if (error instanceof AemsError) throw error;
+        throw reportDatabaseFailure("read", error, {strategy: "import_snapshot"});
+      }
+    },
     async read() {
       try {
         const {data, error} = await readSnapshot();
@@ -399,10 +413,11 @@ export function supabasePersistenceDriver(): PersistenceDriver {
         if (Object.keys(initialChanges).some(key => key !== "import_rows" && !!initialChanges[key as TableName])) {
           nextRevision = await applyChangeSet(nextRevision, initialChanges);
         }
-        const chunkSize = 400;
+        const chunkSize = 800;
         for (let offset = 0; offset < stagedRows.length; offset += chunkSize) {
+          const rowsChunk = stagedRows.slice(offset, offset + chunkSize);
           const chunk: DatabaseChanges = {
-            import_rows: {upsert: stagedRows.slice(offset, offset + chunkSize), remove: []},
+            import_rows: {upsert: rowsChunk, remove: []},
           };
           // Unrelated user writes may advance the global revision between
           // staging chunks. Rebase this idempotent row chunk on the latest
@@ -410,11 +425,23 @@ export function supabasePersistenceDriver(): PersistenceDriver {
           let staged = false;
           for (let attempt = 0; attempt < 3 && !staged; attempt++) {
             try {
-              nextRevision = await applyChangeSet(nextRevision, chunk);
-              staged = true;
+              const {data, error} = await client.rpc("aems_stage_import_rows", {
+                p_revision: nextRevision,
+                p_batch_id: batchId,
+                p_rows: rowsChunk,
+              });
+              if (!error) {
+                const returnedRevision = Number(data);
+                nextRevision = Number.isSafeInteger(returnedRevision) ? returnedRevision : nextRevision;
+                staged = true;
+              } else if (error.code === "40001") {
+                throw new AemsError("VERSION_CONFLICT", "Data telah berubah oleh pengguna lain. Muat ulang sebelum menyimpan kembali.", 409);
+              } else {
+                throw reportDatabaseFailure("commit", error, {batchId, strategy: "bulk_import_row_staging", offset, rowCount: rowsChunk.length});
+              }
             } catch (error) {
               if (!(error instanceof AemsError) || error.code !== "VERSION_CONFLICT" || attempt === 2) throw error;
-              const {data: latest, error: readError} = await readSnapshot();
+              const {data: latest, error: readError} = await readImportSnapshot();
               if (readError || !latest?.tables || !Number.isSafeInteger(latest.revision)) throw error;
               const persisted = await readTablesForChanges(latest as {tables: DatabaseRows}, chunk);
               if (changesMatchPersistedState(chunk, persisted)) {
@@ -438,7 +465,7 @@ export function supabasePersistenceDriver(): PersistenceDriver {
         // Staging is intentionally resumable only by a fresh upload; never expose
         // a partially persisted batch as READY. Best-effort mark it FAILED.
         try {
-          const {data: latest} = await readSnapshot();
+          const {data: latest} = await readImportSnapshot();
           if (Number.isSafeInteger(latest?.revision)) {
             await client.rpc("aems_apply_changes", {
               p_revision: Number(latest.revision),
@@ -559,9 +586,11 @@ export async function runPersistedOperation<T extends Response>(
   driver: PersistenceDriver,
   operation: () => Promise<T>,
   verifiedProfile?: Profile,
-  options?: {importBatchId?: string},
+  options?: {importBatchId?: string; importUpload?: boolean},
 ): Promise<T> {
-  const snapshot = await driver.read();
+  const snapshot = options?.importUpload && driver.readImport
+    ? await driver.readImport()
+    : await driver.read();
   if (options?.importBatchId) {
     const batchRows = await getImportBatchRowsForMutation(options.importBatchId);
     snapshot.tables.import_rows = [
@@ -602,6 +631,22 @@ export function withAemsImportBatchPersistence<Args extends unknown[]>(handler: 
         profile,
         {importBatchId},
       );
+    } catch (error) {
+      const formatted = formatErrorResponse(error);
+      return Response.json(formatted.body, {status: formatted.status, headers: {"Cache-Control": "private, no-store"}});
+    }
+  };
+}
+
+export function withAemsImportUploadPersistence<Args extends unknown[]>(handler: (...args: Args) => Promise<Response>) {
+  return async (...args: Args): Promise<Response> => {
+    if (process.env.AEMS_STORAGE_MODE !== "supabase") {
+      if (process.env.VERCEL_ENV === "production") return Response.json({error: {code: "INTERNAL_ERROR", message: "Penyimpanan database belum dikonfigurasi."}}, {status: 503});
+      return handler(...args);
+    }
+    try {
+      const profile = await getCurrentProfile();
+      return await runPersistedOperation(supabasePersistenceDriver(), () => handler(...args), profile, {importUpload: true});
     } catch (error) {
       const formatted = formatErrorResponse(error);
       return Response.json(formatted.body, {status: formatted.status, headers: {"Cache-Control": "private, no-store"}});
