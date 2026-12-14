@@ -8,6 +8,11 @@ import type { AemsDatabaseState } from "@/lib/db/seed-data";
 
 export const maxDuration = 30;
 
+const ASSET_READ_PAGE_SIZE = 1000;
+const ASSET_SELECT =
+  "id,sap_asset_no,name,serial_no,cost_center,asset_category_id,location_id,status,deleted_at,physical_condition:attributes->>physical_condition";
+
+
 export async function GET(req: NextRequest) {
   try {
     const actor = await getCurrentProfile();
@@ -17,8 +22,34 @@ export async function GET(req: NextRequest) {
     const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
     const filters = readDashboardFilters(req.nextUrl.searchParams);
     const activityOffset = (filters.activity_page - 1) * 5;
-    const [assetsRes, equipmentRes, categoriesRes, locationsRes, requestsRes, logsRes, findingsRes] = await Promise.all([
-      db.from("assets").select("id,sap_asset_no,name,serial_no,cost_center,asset_category_id,location_id,status,deleted_at,physical_condition:attributes->>physical_condition"),
+    const firstAssetPage = await db
+      .from("assets")
+      .select(ASSET_SELECT, { count: "exact" })
+      .order("id", { ascending: true })
+      .range(0, ASSET_READ_PAGE_SIZE - 1);
+    if (firstAssetPage.error) throw firstAssetPage.error;
+    const expectedAssetRows = firstAssetPage.count ?? firstAssetPage.data?.length ?? 0;
+    const assetPageCount = Math.ceil(expectedAssetRows / ASSET_READ_PAGE_SIZE);
+    const remainingAssetPages = await Promise.all(
+      Array.from({ length: Math.max(0, assetPageCount - 1) }, (_, index) => {
+        const from = (index + 1) * ASSET_READ_PAGE_SIZE;
+        return db
+          .from("assets")
+          .select(ASSET_SELECT)
+          .order("id", { ascending: true })
+          .range(from, from + ASSET_READ_PAGE_SIZE - 1);
+      }),
+    );
+    const failedAssetPage = remainingAssetPages.find((page) => page.error);
+    if (failedAssetPage?.error) throw failedAssetPage.error;
+    const assetRows = [
+      ...(firstAssetPage.data || []),
+      ...remainingAssetPages.flatMap((page) => page.data || []),
+    ];
+    if (assetRows.length !== expectedAssetRows) {
+      throw new AemsError("INTERNAL_ERROR", "Data aset dashboard belum termuat lengkap. Silakan muat ulang.", 503);
+    }
+    const [equipmentRes, categoriesRes, locationsRes, requestsRes, logsRes, findingsRes] = await Promise.all([
       db.from("equipment").select("id,equipment_no,name,serial_no,specification,status,condition,location_id,root_asset_id,deleted_at").is("deleted_at", null),
       db.from("asset_categories").select("id,name,is_active").eq("is_active", true),
       db.from("locations").select("id,name,parent_id,is_active").eq("is_active", true),
@@ -30,7 +61,7 @@ export async function GET(req: NextRequest) {
       })(),
       db.from("reconciliation_findings").select("id", { count: "exact", head: true }).eq("status", "OPEN"),
     ]);
-    const failed = [assetsRes,equipmentRes,categoriesRes,locationsRes,requestsRes,logsRes,findingsRes].find(x => x.error);
+    const failed = [equipmentRes,categoriesRes,locationsRes,requestsRes,logsRes,findingsRes].find(x => x.error);
     if (failed?.error) throw new AemsError("INTERNAL_ERROR", "Ringkasan dashboard gagal dimuat. Silakan coba kembali.", 503);
     const requests = requestsRes.data || [];
     const requestIds = requests.map(r => r.id);
@@ -44,7 +75,7 @@ export async function GET(req: NextRequest) {
       rows.push({ equipment_id: item.equipment_id });
       itemsByRequest.set(item.change_request_id, rows);
     }
-    const assets = (assetsRes.data || []).map(row => ({
+    const assets = assetRows.map(row => ({
       ...row,
       attributes: { physical_condition: row.physical_condition },
     }));
@@ -72,6 +103,7 @@ export async function GET(req: NextRequest) {
     data.open_findings = findingsRes.count || 0;
     return NextResponse.json({ data }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (err) {
+    console.error("[AEMS_DASHBOARD_SUMMARY_FAILURE]", err);
     const formatted = formatErrorResponse(err);
     return NextResponse.json(formatted.body, { status: formatted.status });
   }
