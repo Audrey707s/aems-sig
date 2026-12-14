@@ -3,7 +3,7 @@ import { getCurrentProfile } from "@/lib/auth/session";
 import { buildDashboard, readDashboardFilters } from "@/lib/dashboard";
 import { pageWindow } from "@/lib/pagination";
 import { AemsError, formatErrorResponse } from "@/lib/utils/errors";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { AemsDatabaseState } from "@/lib/db/seed-data";
 
 export const maxDuration = 30;
@@ -17,7 +17,7 @@ const ASSET_SELECT =
  * Read every deterministic page so dashboard KPIs and charts are calculated
  * from the complete asset master, not just the first response window.
  */
-async function readAllAssets(db: ReturnType<typeof createClient>) {
+async function readAllAssets(db: SupabaseClient<any, "public", "public", any, any>) {
   const first = await db
     .from("assets")
     .select(ASSET_SELECT, { count: "exact" })
