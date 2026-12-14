@@ -1,4 +1,4 @@
-import { listImportBatchSummaries, withAemsPersistence } from "@/lib/db/persistence";
+import { listImportBatchSummaries, withAemsImportUploadPersistence } from "@/lib/db/persistence";
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { getCurrentProfile } from "@/lib/auth/session";
@@ -145,5 +145,5 @@ async function handlePOST(req: NextRequest) {
 }
 
 export const GET = handleGET;
-
-export const POST = withAemsPersistence(handlePOST);
+export const maxDuration = 60;
+export const POST = withAemsImportUploadPersistence(handlePOST);
